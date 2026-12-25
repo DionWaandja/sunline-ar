@@ -9,16 +9,20 @@ import {
   dayKey,
   formatClock,
   formatDayLabel,
+  getDeclination,
   getMoonInfo,
   getNextMoonEvents,
   getNextSunEvents,
   getSunPosition,
+  instantFromLocalDay,
   minutesOfDay,
+  observerElevation,
   parseDayKey,
   sampleDayTrajectory,
   startOfLocalDay,
   verticalFovFor,
   type GeoPoint,
+  type HeadingReading,
   type ScreenInsets,
 } from "@/lib/astro";
 import {
@@ -28,6 +32,7 @@ import {
   FOV_DEFAULT,
   FOV_MAX,
   FOV_MIN,
+  LOW_ACCURACY_METERS,
   STORAGE_KEYS,
   TIME_MAX,
   TIME_MIN,
@@ -41,20 +46,37 @@ type Phase = "idle" | "starting" | "need-location" | "active";
 /* Browser helpers (called only from event handlers / effects)         */
 /* ------------------------------------------------------------------ */
 
-function readCachedLocation(): GeoPoint | null {
+type PositionResult = { point: GeoPoint; accuracy: number | null };
+
+function readCachedLocation(): PositionResult | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.location);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    return isGeoPoint(parsed) ? { latitude: parsed.latitude, longitude: parsed.longitude } : null;
+    if (!isGeoPoint(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const accuracy =
+      typeof record.accuracy === "number" && Number.isFinite(record.accuracy) && record.accuracy > 0 ? record.accuracy : null;
+    return {
+      point: { latitude: parsed.latitude, longitude: parsed.longitude, elevation: observerElevation(parsed) },
+      accuracy,
+    };
   } catch {
     return null;
   }
 }
 
-function writeCachedLocation(point: GeoPoint): void {
+function writeCachedLocation(point: GeoPoint, accuracy: number | null): void {
   try {
-    window.localStorage.setItem(STORAGE_KEYS.location, JSON.stringify(point));
+    window.localStorage.setItem(
+      STORAGE_KEYS.location,
+      JSON.stringify({
+        latitude: point.latitude,
+        longitude: point.longitude,
+        elevation: observerElevation(point),
+        accuracy,
+      }),
+    );
   } catch {
     /* storage can be blocked (private mode) — the app still works */
   }
@@ -71,7 +93,7 @@ function stopStream(stream: MediaStream | null): void {
   }
 }
 
-function getCurrentPositionOnce(timeoutMs = 9000): Promise<GeoPoint | null> {
+function getCurrentPositionOnce(timeoutMs = 9000): Promise<PositionResult | null> {
   return new Promise((resolve) => {
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
       resolve(null);
@@ -79,17 +101,27 @@ function getCurrentPositionOnce(timeoutMs = 9000): Promise<GeoPoint | null> {
     }
     let settled = false;
     let timer = 0;
-    const finish = (point: GeoPoint | null) => {
+    const finish = (result: PositionResult | null) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      resolve(point);
+      resolve(result);
     };
     // Safety net in case the browser never calls either callback.
     timer = window.setTimeout(() => finish(null), timeoutMs + 1500);
     try {
       navigator.geolocation.getCurrentPosition(
-        (position) => finish({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
+        (position) => {
+          const { latitude, longitude, altitude, accuracy } = position.coords;
+          finish({
+            point: {
+              latitude,
+              longitude,
+              elevation: typeof altitude === "number" && Number.isFinite(altitude) ? altitude : 0,
+            },
+            accuracy: typeof accuracy === "number" && Number.isFinite(accuracy) ? accuracy : null,
+          });
+        },
         () => finish(null),
         { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30_000 },
       );
@@ -172,9 +204,11 @@ export default function ArTracker() {
   const [startNote, setStartNote] = useState("");
   const [location, setLocation] = useState<GeoPoint>(DEFAULT_LOCATION);
   const [locationSource, setLocationSource] = useState<LocationSource>("default");
+  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [sensorMode, setSensorMode] = useState<SensorMode>("pending");
+  const [heading, setHeading] = useState<HeadingReading | null>(null);
 
   /* ---------- Settings ---------- */
   const [nightMode, setNightMode] = useState(false);
@@ -320,20 +354,26 @@ export default function ArTracker() {
   }, [phase, sensorMode]);
 
   /* ---------- Derived time ---------- */
+  // Live mode follows the real clock to the second; planning mode uses the
+  // exact local wall-clock instant on the chosen day (date picker + slider).
   const nowMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
   const dayStartFromKey = useMemo(() => parseDayKey(dateStr), [dateStr]);
-  const selectedMs = live
-    ? nowMinuteMs
-    : (dayStartFromKey ?? startOfLocalDay(new Date(nowMs))).getTime() + minutes * 60_000;
-  const selectedDate = useMemo(() => new Date(selectedMs), [selectedMs]);
-  const dayStartMs = useMemo(() => startOfLocalDay(new Date(selectedMs)).getTime(), [selectedMs]);
+  const selectedDate = useMemo(() => {
+    if (live) return new Date(nowMs);
+    return instantFromLocalDay(dayStartFromKey ?? startOfLocalDay(new Date(nowMs)), minutes);
+  }, [live, nowMs, dayStartFromKey, minutes]);
+  const dayStartMs = useMemo(() => startOfLocalDay(selectedDate).getTime(), [selectedDate]);
+  // Rise/set times and the declination change slowly: anchor them to the minute.
+  const eventAnchor = useMemo(() => new Date(Math.floor(selectedDate.getTime() / 60_000) * 60_000), [selectedDate]);
+  const declinationAnchor = useMemo(() => new Date(nowMinuteMs), [nowMinuteMs]);
 
   /* ---------- Astronomy (local, no network) ---------- */
   const sun = useMemo(() => getSunPosition(selectedDate, location), [selectedDate, location]);
   const moon = useMemo(() => getMoonInfo(selectedDate, location), [selectedDate, location]);
   const samples = useMemo(() => sampleDayTrajectory(new Date(dayStartMs), location, 15), [dayStartMs, location]);
-  const sunEvents = useMemo(() => getNextSunEvents(selectedDate, location), [selectedDate, location]);
-  const moonEvents = useMemo(() => getNextMoonEvents(selectedDate, location), [selectedDate, location]);
+  const sunEvents = useMemo(() => getNextSunEvents(eventAnchor, location), [eventAnchor, location]);
+  const moonEvents = useMemo(() => getNextMoonEvents(eventAnchor, location), [eventAnchor, location]);
+  const declination = useMemo(() => getDeclination(declinationAnchor, location), [declinationAnchor, location]);
 
   const vfov = verticalFovFor(hfov);
   const insets = useMemo<ScreenInsets>(() => ({ top: topHeight, right: 0, bottom: dockHeight, left: 0 }), [topHeight, dockHeight]);
@@ -367,18 +407,19 @@ export default function ArTracker() {
   };
 
   /* ---------- Handlers: location ---------- */
-  const commitLocation = (point: GeoPoint, source: LocationSource) => {
+  const commitLocation = (point: GeoPoint, source: LocationSource, accuracy: number | null) => {
     setLocation(point);
     setLocationSource(source);
-    if (source === "gps" || source === "manual" || source === "cached") writeCachedLocation(point);
+    setLocationAccuracy(accuracy);
+    if (source === "gps" || source === "manual" || source === "cached") writeCachedLocation(point, accuracy);
   };
 
-  const handleManualLocation = (point: GeoPoint) => commitLocation(point, "manual");
+  const handleManualLocation = (point: GeoPoint) => commitLocation(point, "manual", null);
 
   const handleLocate = async (): Promise<GeoPoint | null> => {
-    const point = await getCurrentPositionOnce(8000);
-    if (point && aliveRef.current) commitLocation(point, "gps");
-    return point;
+    const result = await getCurrentPositionOnce(8000);
+    if (result && aliveRef.current) commitLocation(result.point, "gps", result.accuracy);
+    return result ? result.point : null;
   };
 
   /* ---------- Start flow ---------- */
@@ -394,10 +435,11 @@ export default function ArTracker() {
     setCameraOn(Boolean(next));
   };
 
-  const enterTracker = (point: GeoPoint, source: LocationSource) => {
-    commitLocation(point, source);
+  const enterTracker = (point: GeoPoint, source: LocationSource, accuracy: number | null) => {
+    commitLocation(point, source, accuracy);
     startingRef.current = false;
     setSensorMode("pending");
+    setHeading(null);
     setStartNote("");
     setPhase("active");
   };
@@ -410,7 +452,9 @@ export default function ArTracker() {
 
     // Call requestPermission() synchronously inside the tap (iOS requirement).
     const permissionPromise = requestOrientationPermission();
-    const positionPromise = manual ? Promise.resolve<GeoPoint | null>(manual) : getCurrentPositionOnce(9000);
+    const positionPromise: Promise<PositionResult | null> = manual
+      ? Promise.resolve<PositionResult | null>({ point: { ...manual, elevation: observerElevation(manual) }, accuracy: null })
+      : getCurrentPositionOnce(9000);
     const cameraPromise = startCamera();
 
     const camera = await cameraPromise;
@@ -423,16 +467,16 @@ export default function ArTracker() {
     if (!aliveRef.current) return;
 
     if (manual) {
-      enterTracker(manual, "manual");
+      enterTracker(position ? position.point : manual, "manual", null);
       return;
     }
     if (position) {
-      enterTracker(position, "gps");
+      enterTracker(position.point, "gps", position.accuracy);
       return;
     }
     const cached = readCachedLocation();
     if (cached) {
-      enterTracker(cached, "cached");
+      enterTracker(cached.point, "cached", cached.accuracy);
       return;
     }
 
@@ -444,13 +488,15 @@ export default function ArTracker() {
 
   const handleFallbackLocation = (point: GeoPoint | null) => {
     if (point) {
-      enterTracker(point, "manual");
+      enterTracker(point, "manual", null);
       return;
     }
     setLocation(DEFAULT_LOCATION);
     setLocationSource("default");
+    setLocationAccuracy(null);
     startingRef.current = false;
     setSensorMode("pending");
+    setHeading(null);
     setStartNote("");
     setPhase("active");
   };
@@ -462,8 +508,20 @@ export default function ArTracker() {
   const displayedDate = dayKey(selectedDate);
   const clockText = formatClock(selectedDate);
   const dayLabel = formatDayLabel(selectedDate);
-  const locationLabel = `${locationSource === "gps" ? "GPS" : locationSource === "cached" ? "Last known" : locationSource === "manual" ? "Manual" : "Default"} ${location.latitude.toFixed(2)}°, ${location.longitude.toFixed(2)}°`;
+  const sourceLabel =
+    locationSource === "gps" ? "GPS" : locationSource === "cached" ? "Last known" : locationSource === "manual" ? "Manual" : "Default";
+  const accuracyChip =
+    locationAccuracy === null
+      ? ""
+      : ` ±${locationAccuracy < 10 ? locationAccuracy.toFixed(1) : Math.round(locationAccuracy)} m`;
+  const locationLabel = `${sourceLabel} ${location.latitude.toFixed(2)}°, ${location.longitude.toFixed(2)}°${accuracyChip}`;
+  const lowAccuracy = locationAccuracy !== null && locationAccuracy > LOW_ACCURACY_METERS;
   const sensorLabel = sensorMode === "sensor" ? "Compass live" : sensorMode === "drag" ? "Drag to look" : "Sensors…";
+
+  const handleSensorModeChange = (mode: SensorMode) => {
+    setSensorMode(mode);
+    if (mode !== "sensor") setHeading(null);
+  };
 
   return (
     <main className="tracker" data-night={isActive && nightMode ? "true" : "false"}>
@@ -488,8 +546,10 @@ export default function ArTracker() {
               hfov={hfov}
               vfov={vfov}
               calibration={calibration}
+              declination={declination}
               insets={insets}
-              onSensorModeChange={setSensorMode}
+              onSensorModeChange={handleSensorModeChange}
+              onHeading={setHeading}
             />
           </div>
 
@@ -504,7 +564,12 @@ export default function ArTracker() {
               <span>Sunline</span>
             </div>
             <div className="top-chips">
-              <span className="chip" title="Current coordinates">
+              <span
+                className={lowAccuracy ? "chip chip-warn" : "chip"}
+                title={`${sourceLabel} position · altitude ${Math.round(observerElevation(location))} m${
+                  locationAccuracy !== null ? ` · GPS accuracy ±${locationAccuracy.toFixed(1)} m` : ""
+                }`}
+              >
                 <i className="chip-dot" aria-hidden="true" />
                 {locationLabel}
               </span>
@@ -545,6 +610,9 @@ export default function ArTracker() {
             onResetCalibration={() => setCalibration(0)}
             location={location}
             locationSource={locationSource}
+            locationAccuracy={locationAccuracy}
+            heading={heading}
+            declination={declination}
             onManualLocation={handleManualLocation}
             onLocate={handleLocate}
           />
