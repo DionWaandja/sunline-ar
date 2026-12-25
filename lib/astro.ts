@@ -1,19 +1,42 @@
 /**
  * Sunline AR — astronomy, smoothing and projection helpers.
  *
- * All astronomy comes from `suncalc` (v1 API) and runs locally: no network calls.
- * SunCalc reports azimuth in radians, measured westward from South. Everything
- * exported from this file uses compass degrees instead: 0° = North, 90° = East,
- * 180° = South, 270° = West. Altitude is always degrees above the horizon.
+ * The overlay needs positions that match what the eye sees. The pipeline for
+ * every body is:
+ *
+ *   1. Raw SunCalc value (`getRawSunPosition` / `getRawMoonPosition`).
+ *      SunCalc's own series is short: measured against the USNO almanac it is
+ *      off by up to ~0.2° for the Sun and ~1° for the Moon, so it is kept only
+ *      for the verification panel.
+ *   2. Accurate ephemeris (`astronomy-engine`, runs offline): topocentric
+ *      geometric direction and the geocentric geometric direction.
+ *      Accuracy is a few arcseconds.
+ *   3. Parallax: geocentric altitude − topocentric altitude. Up to ~1° for the
+ *      Moon, ~9″ for the Sun.
+ *   4. Refraction: added to the topocentric altitude. About 0.5° at the
+ *      horizon, scaled for the air pressure at the observer's altitude.
+ *
+ * `azimuth` and `altitude` in every exported result are compass degrees
+ * (0° = North, 90° = East, 180° = South, 270° = West) and apparent altitude
+ * (what the eye sees), so the arcs, the icons and the readout always agree.
+ *
+ * SunCalc reports azimuth in radians, measured westward from South.
  */
 
+import * as Astronomy from "astronomy-engine";
 import SunCalc from "suncalc";
+import { magneticDeclination } from "./geomag.ts";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
 /* ------------------------------------------------------------------ */
 
-export type GeoPoint = { latitude: number; longitude: number };
+export type GeoPoint = {
+  latitude: number;
+  longitude: number;
+  /** Metres above sea level. Optional; 0 is used when it is unknown. */
+  elevation?: number | null;
+};
 
 /** A direction in the sky. */
 export type HorizontalPosition = {
@@ -21,6 +44,33 @@ export type HorizontalPosition = {
   azimuth: number;
   /** Degrees above the horizon. Negative = below the horizon. */
   altitude: number;
+};
+
+/** Raw SunCalc values and the steps that turn them into the apparent position. */
+export type PositionCorrections = {
+  /** Raw SunCalc azimuth at the same instant, compass degrees. */
+  suncalcAzimuth: number;
+  /** Raw SunCalc altitude at the same instant, degrees as SunCalc returns it. */
+  suncalcAltitude: number;
+  /** Ephemeris change of azimuth: accurate geometric azimuth − raw SunCalc, degrees. */
+  ephemerisDeltaAzimuth: number;
+  /** Ephemeris change of altitude: accurate geometric altitude − raw SunCalc, degrees. */
+  ephemerisDeltaAltitude: number;
+  /** Geocentric geometric altitude from the accurate ephemeris, degrees. */
+  geometricAltitude: number;
+  /** Horizontal parallax at the body's distance, degrees. */
+  horizontalParallax: number;
+  /** Parallax in altitude, degrees (geometric − topocentric). Subtracted. */
+  parallax: number;
+  /** Topocentric altitude at the observer, before refraction, degrees. */
+  topocentricAltitude: number;
+  /** Atmospheric refraction, degrees. Added. */
+  refraction: number;
+};
+
+/** An apparent position with its correction terms. */
+export type CorrectedPosition = HorizontalPosition & {
+  corrections: PositionCorrections;
 };
 
 export type MoonPhaseInfo = {
@@ -35,6 +85,14 @@ export type MoonPhaseInfo = {
 };
 
 export type MoonInfo = HorizontalPosition & MoonPhaseInfo;
+
+export type MoonDetails = CorrectedPosition &
+  MoonPhaseInfo & {
+    /** Distance from the observer, km. */
+    distance: number;
+    /** Apparent diameter of the lunar disc, degrees. */
+    angularDiameter: number;
+  };
 
 export type RiseSet = {
   rise: Date | null;
@@ -51,6 +109,18 @@ export type TrajectorySample = {
 
 export type TiltReading = {
   heading: number;
+  pitch: number;
+};
+
+/** Heading numbers reported by the live compass (magnetic → true north). */
+export type HeadingReading = {
+  /** Compass heading, degrees clockwise from magnetic north. */
+  magnetic: number;
+  /** Magnetic declination used, degrees east positive. */
+  declination: number;
+  /** True heading = magnetic + declination, degrees clockwise from true north. */
+  trueHeading: number;
+  /** Device tilt, degrees. Positive looks up. */
   pitch: number;
 };
 
@@ -120,6 +190,12 @@ export function isValidLongitude(value: number): boolean {
   return Number.isFinite(value) && value >= -180 && value <= 180;
 }
 
+/** Metres above sea level; 0 when unknown. */
+export function observerElevation(location: GeoPoint): number {
+  const value = location.elevation;
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* Smoothing (low-pass filters)                                        */
 /* ------------------------------------------------------------------ */
@@ -155,10 +231,54 @@ export function suncalcAzimuthToCompass(azimuthRad: number): number {
 }
 
 /* ------------------------------------------------------------------ */
+/* Atmosphere corrections                                              */
+/* ------------------------------------------------------------------ */
+
+/** Mean Earth radius used for the horizontal parallax, km. */
+const EARTH_RADIUS_KM = 6371.0;
+const AU_KM = 149_597_870.7;
+const MOON_RADIUS_KM = 1737.4;
+
+/**
+ * Standard atmosphere pressure in hPa for a height above sea level.
+ * Used to scale refraction (the air is thinner high up).
+ */
+export function standardPressure(elevationMeters: number): number {
+  const e = clamp(elevationMeters, -500, 9000);
+  return 1013.25 * Math.pow(1 - 2.25577e-5 * e, 5.25588);
+}
+
+/**
+ * Atmospheric refraction in degrees: the angle added to the true (topocentric)
+ * altitude to get the apparent altitude.
+ *
+ * Uses Saemundsson's formula (Meeus, Astronomical Algorithms, eq. 16.4):
+ *   R = 1.02 / tan(h + 10.3 / (h + 5.11)) arcminutes, h = true altitude in degrees.
+ * It gives about 34.5′ (0.575°) at the horizon and 0.5′ at 60°. It is scaled for
+ * the standard air pressure at the observer's altitude (10 °C assumed).
+ * Below −3° refraction is tapered to zero at −8° (the body is not visible there).
+ */
+export function atmosphericRefraction(altitudeDeg: number, elevationMeters = 0): number {
+  if (!Number.isFinite(altitudeDeg) || altitudeDeg <= -8) return 0;
+  const scale = standardPressure(elevationMeters) / 1010;
+  const refractionAt = (h: number) => {
+    const arcMin = 1.02 / Math.tan((h + 10.3 / (h + 5.11)) * RAD);
+    return (arcMin / 60) * scale;
+  };
+  if (altitudeDeg < -3) {
+    // Taper from the value at −3° down to 0 at −8° so the curve stays smooth.
+    const fade = (altitudeDeg + 8) / 5;
+    return refractionAt(-3) * clamp(fade, 0, 1);
+  }
+  return refractionAt(altitudeDeg);
+}
+
+/* ------------------------------------------------------------------ */
 /* Sun & Moon positions                                                */
 /* ------------------------------------------------------------------ */
 
-export function getSunPosition(date: Date, location: GeoPoint): HorizontalPosition {
+/** Raw SunCalc values, only converted to compass degrees. No correction. */
+export function getRawSunPosition(date: Date, location: GeoPoint): HorizontalPosition {
   const raw = SunCalc.getPosition(date, location.latitude, location.longitude);
   return {
     azimuth: suncalcAzimuthToCompass(raw.azimuth),
@@ -166,12 +286,143 @@ export function getSunPosition(date: Date, location: GeoPoint): HorizontalPositi
   };
 }
 
-export function getMoonPosition(date: Date, location: GeoPoint): HorizontalPosition {
+/**
+ * Raw SunCalc Moon values, only converted to compass degrees.
+ * Note: SunCalc v1 adds its own refraction to the Moon altitude, so this
+ * "raw" altitude is neither purely geometric nor topocentric.
+ */
+export function getRawMoonPosition(date: Date, location: GeoPoint): HorizontalPosition {
   const raw = SunCalc.getMoonPosition(date, location.latitude, location.longitude);
   return {
     azimuth: suncalcAzimuthToCompass(raw.azimuth),
     altitude: raw.altitude * DEG,
   };
+}
+
+function toObserver(location: GeoPoint): Astronomy.Observer {
+  return new Astronomy.Observer(location.latitude, location.longitude, observerElevation(location));
+}
+
+type AccurateGeometry = {
+  /** Topocentric geometric direction (no refraction). */
+  topocentric: HorizontalPosition;
+  /** Geocentric geometric altitude, degrees. */
+  geometricAltitude: number;
+  /** Geocentric geometric azimuth, compass degrees. */
+  geometricAzimuth: number;
+  /** Distance from the observer, km. */
+  distanceKm: number;
+};
+
+/** High-precision geometry for a body, before refraction. */
+function accurateGeometry(date: Date, location: GeoPoint, body: Astronomy.Body): AccurateGeometry {
+  const time = Astronomy.MakeTime(date);
+  const observer = toObserver(location);
+
+  // Topocentric of-date position (light-time, aberration, parallax included).
+  const topoEq = Astronomy.Equator(body, time, observer, true, true);
+  // `undefined` for refraction → geometric altitude (we add our own refraction later).
+  const hor = Astronomy.Horizon(time, observer, topoEq.ra, topoEq.dec, undefined);
+  const topocentric = { azimuth: wrap360(hor.azimuth), altitude: hor.altitude };
+
+  // Geocentric of-date position: J2000 GeoVector rotated to the equator of date.
+  const geoVec = Astronomy.RotateVector(Astronomy.Rotation_EQJ_EQD(time), Astronomy.GeoVector(body, time, true));
+  const geoEq = Astronomy.EquatorFromVector(geoVec);
+
+  // Geocentric horizontal direction from hour angle and declination.
+  const hourAngle = wrap180(Astronomy.SiderealTime(time) * 15 + location.longitude - geoEq.ra * 15) * RAD;
+  const phi = location.latitude * RAD;
+  const dec = geoEq.dec * RAD;
+  const geometricAltitude =
+    Math.asin(clamp(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(hourAngle), -1, 1)) * DEG;
+  const geometricAzimuth = wrap360(
+    Math.atan2(Math.sin(hourAngle), Math.cos(hourAngle) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi)) * DEG + 180,
+  );
+
+  return {
+    topocentric,
+    geometricAltitude,
+    geometricAzimuth,
+    distanceKm: geoEq.dist * AU_KM,
+  };
+}
+
+/**
+ * Sun position as the eye sees it:
+ * raw SunCalc → accurate ephemeris → parallax → refraction.
+ */
+export function getSunDetails(date: Date, location: GeoPoint): CorrectedPosition {
+  const raw = getRawSunPosition(date, location);
+  const elevation = observerElevation(location);
+  const acc = accurateGeometry(date, location, Astronomy.Body.Sun);
+  const parallax = acc.geometricAltitude - acc.topocentric.altitude;
+  const refraction = atmosphericRefraction(acc.topocentric.altitude, elevation);
+  return {
+    azimuth: acc.topocentric.azimuth,
+    altitude: acc.topocentric.altitude + refraction,
+    corrections: {
+      suncalcAzimuth: raw.azimuth,
+      suncalcAltitude: raw.altitude,
+      ephemerisDeltaAzimuth: wrap180(acc.geometricAzimuth - raw.azimuth),
+      ephemerisDeltaAltitude: acc.geometricAltitude - raw.altitude,
+      geometricAltitude: acc.geometricAltitude,
+      horizontalParallax: Math.asin(clamp(EARTH_RADIUS_KM / acc.distanceKm, -1, 1)) * DEG,
+      parallax,
+      topocentricAltitude: acc.topocentric.altitude,
+      refraction,
+    },
+  };
+}
+
+/** Apparent Sun position (refraction + parallax applied). */
+export function getSunPosition(date: Date, location: GeoPoint): HorizontalPosition {
+  const details = getSunDetails(date, location);
+  return { azimuth: details.azimuth, altitude: details.altitude };
+}
+
+/**
+ * Moon position as the eye sees it:
+ * raw SunCalc → accurate ephemeris → parallax (up to ~1°) → refraction.
+ */
+export function getMoonDetails(date: Date, location: GeoPoint): MoonDetails {
+  const raw = getRawMoonPosition(date, location);
+  const elevation = observerElevation(location);
+  const acc = accurateGeometry(date, location, Astronomy.Body.Moon);
+  const parallax = acc.geometricAltitude - acc.topocentric.altitude;
+  const refraction = atmosphericRefraction(acc.topocentric.altitude, elevation);
+
+  const time = Astronomy.MakeTime(date);
+  const illuminationRaw = Astronomy.Illumination(Astronomy.Body.Moon, time);
+  const phaseDeg = wrap360(Astronomy.MoonPhase(time));
+  const phase = phaseDeg / 360;
+
+  return {
+    azimuth: acc.topocentric.azimuth,
+    altitude: acc.topocentric.altitude + refraction,
+    corrections: {
+      suncalcAzimuth: raw.azimuth,
+      suncalcAltitude: raw.altitude,
+      ephemerisDeltaAzimuth: wrap180(acc.geometricAzimuth - raw.azimuth),
+      ephemerisDeltaAltitude: acc.geometricAltitude - raw.altitude,
+      geometricAltitude: acc.geometricAltitude,
+      horizontalParallax: Math.asin(clamp(EARTH_RADIUS_KM / acc.distanceKm, -1, 1)) * DEG,
+      parallax,
+      topocentricAltitude: acc.topocentric.altitude,
+      refraction,
+    },
+    distance: acc.distanceKm,
+    angularDiameter: 2 * Math.asin(MOON_RADIUS_KM / acc.distanceKm) * DEG,
+    illumination: clamp(illuminationRaw.phase_fraction, 0, 1),
+    phase,
+    waxing: phase < 0.5,
+    name: moonPhaseName(phase),
+  };
+}
+
+/** Apparent Moon position (parallax + refraction applied). */
+export function getMoonPosition(date: Date, location: GeoPoint): HorizontalPosition {
+  const details = getMoonDetails(date, location);
+  return { azimuth: details.azimuth, altitude: details.altitude };
 }
 
 export function moonPhaseName(phase: number): string {
@@ -187,80 +438,90 @@ export function moonPhaseName(phase: number): string {
 }
 
 export function getMoonInfo(date: Date, location: GeoPoint): MoonInfo {
-  const position = getMoonPosition(date, location);
-  const raw = SunCalc.getMoonIllumination(date);
-  const phase = ((raw.phase % 1) + 1) % 1;
+  const details = getMoonDetails(date, location);
   return {
-    ...position,
-    illumination: clamp(raw.fraction, 0, 1),
-    phase,
-    waxing: phase < 0.5,
-    name: moonPhaseName(phase),
+    azimuth: details.azimuth,
+    altitude: details.altitude,
+    illumination: details.illumination,
+    phase: details.phase,
+    waxing: details.waxing,
+    name: details.name,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Magnetic declination                                                */
+/* ------------------------------------------------------------------ */
+
+/** Magnetic declination (degrees, east positive) at the observer and instant. */
+export function getDeclination(date: Date, location: GeoPoint): number {
+  return magneticDeclination(location.latitude, location.longitude, observerElevation(location), date);
+}
+
+/** "1.2° E" / "12.5° W" / "0.0°" */
+export function formatDeclination(deg: number, digits = 1): string {
+  const rounded = Number(deg.toFixed(digits));
+  if (rounded === 0) return `${(0).toFixed(digits)}°`;
+  return `${Math.abs(rounded).toFixed(digits)}° ${rounded > 0 ? "E" : "W"}`;
 }
 
 /* ------------------------------------------------------------------ */
 /* Rise & set times                                                    */
 /* ------------------------------------------------------------------ */
 
-function validDate(value: unknown): Date | null {
-  return value instanceof Date && !Number.isNaN(value.getTime()) ? value : null;
-}
+export type CelestialBody = "sun" | "moon";
 
-function dayAnchor(date: Date, offsetDays: number): Date {
-  // Local noon of the chosen day, shifted by whole days. Noon avoids DST edges.
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offsetDays, 12, 0, 0, 0);
-}
-
-function pickNext(after: Date, candidates: Array<Date | null>): Date | null {
-  const afterMs = after.getTime();
-  let best: Date | null = null;
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const t = candidate.getTime();
-    if (t > afterMs && (best === null || t < best.getTime())) best = candidate;
-  }
-  return best;
+function astronomyBody(body: CelestialBody): Astronomy.Body {
+  return body === "sun" ? Astronomy.Body.Sun : Astronomy.Body.Moon;
 }
 
 /**
- * The next sunrise and the next sunset after `after`.
- * SunCalc returns times for the solar day containing the anchor date, so we scan
- * a few nearby days and keep the earliest event that is still in the future.
+ * The next rise and the next set after `after`, in the observer's local time
+ * zone (Date objects are absolute instants).
+ *
+ * Uses the same accurate ephemeris as the icons and arcs. The horizon test is
+ * the standard one: the upper limb touches the apparent horizon, with 34′ of
+ * refraction and the body's radius included; for a high observer the dip of
+ * the horizon from the observer's altitude above sea level is included too.
+ * Returns null when the event does not happen within the search window
+ * (polar day or night).
  */
+export function getNextEvents(after: Date, location: GeoPoint, body: CelestialBody): RiseSet {
+  const observer = toObserver(location);
+  const limitDays = body === "sun" ? 2 : 3;
+  const rise = Astronomy.SearchRiseSet(astronomyBody(body), observer, 1, after, limitDays);
+  const set = Astronomy.SearchRiseSet(astronomyBody(body), observer, -1, after, limitDays);
+  return {
+    rise: rise ? rise.date : null,
+    set: set ? set.date : null,
+  };
+}
+
+/** The next sunrise and the next sunset after `after`. */
 export function getNextSunEvents(after: Date, location: GeoPoint): RiseSet {
-  const rises: Array<Date | null> = [];
-  const sets: Array<Date | null> = [];
-  for (let offset = -1; offset <= 3; offset += 1) {
-    const times = SunCalc.getTimes(dayAnchor(after, offset), location.latitude, location.longitude);
-    rises.push(validDate(times.sunrise));
-    sets.push(validDate(times.sunset));
-  }
-  return { rise: pickNext(after, rises), set: pickNext(after, sets) };
+  return getNextEvents(after, location, "sun");
 }
 
 /** The next moonrise and the next moonset after `after`. */
 export function getNextMoonEvents(after: Date, location: GeoPoint): RiseSet {
-  const rises: Array<Date | null> = [];
-  const sets: Array<Date | null> = [];
-  for (let offset = -1; offset <= 4; offset += 1) {
-    const times = SunCalc.getMoonTimes(dayAnchor(after, offset), location.latitude, location.longitude, false);
-    rises.push(validDate(times.rise));
-    sets.push(validDate(times.set));
-  }
-  return { rise: pickNext(after, rises), set: pickNext(after, sets) };
+  return getNextEvents(after, location, "moon");
 }
 
 /* ------------------------------------------------------------------ */
 /* Daily trajectory sampling                                           */
 /* ------------------------------------------------------------------ */
 
-/** Sample Sun and Moon positions across one local day, every `stepMinutes`. */
+/**
+ * Sample Sun and Moon positions across one local day, every `stepMinutes`.
+ * Each sample calls the same `getSunPosition` / `getMoonPosition` functions as
+ * the icons, so the arcs and the icons always agree.
+ */
 export function sampleDayTrajectory(dayStart: Date, location: GeoPoint, stepMinutes = 15): TrajectorySample[] {
   const samples: TrajectorySample[] = [];
   const step = Math.max(1, stepMinutes);
   for (let minutes = 0; minutes <= 1440; minutes += step) {
-    const time = addMinutes(dayStart, minutes);
+    // Wall-clock minutes of the local day → real instant (handles DST correctly).
+    const time = instantFromLocalDay(dayStart, minutes);
     samples.push({
       minutes,
       time,
@@ -415,6 +676,12 @@ export function getScreenMarker(
  * (x East, y North, z Up). The rear camera looks along device −Z, i.e. the
  * negated third column of R. Works for any phone attitude; the screen rotation
  * does not change where the camera boresight points.
+ *
+ * The heading is measured from MAGNETIC north, because that is what the device
+ * compass reports: Android `deviceorientationabsolute` alpha and iOS
+ * `webkitCompassHeading` are both referenced to magnetic north (Apple
+ * documents webkitCompassHeading as "relative to magnetic north"). Add the
+ * local declination to get true north.
  */
 export function orientationToView(alphaDeg: number, betaDeg: number, gammaDeg: number): TiltReading {
   const a = alphaDeg * RAD;
@@ -439,10 +706,18 @@ export function orientationToView(alphaDeg: number, betaDeg: number, gammaDeg: n
 
 /**
  * DeviceOrientation alpha equivalent from an iOS `webkitCompassHeading`
- * (compass degrees clockwise from North of the device top).
+ * (compass degrees clockwise from magnetic north of the device top).
  */
 export function alphaFromCompassHeading(compassHeadingDeg: number): number {
   return wrap360(360 - compassHeadingDeg);
+}
+
+/**
+ * Magnetic heading → true heading with the local declination (east positive).
+ * Works for both iOS `webkitCompassHeading` and Android compass headings.
+ */
+export function magneticToTrueHeading(magneticHeadingDeg: number, declinationDeg: number): number {
+  return wrap360(magneticHeadingDeg + declinationDeg);
 }
 
 /* ------------------------------------------------------------------ */
@@ -455,6 +730,17 @@ export function addMinutes(date: Date, minutes: number): Date {
 
 export function startOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
+}
+
+/**
+ * The real instant for a local wall-clock time: the calendar day of `day` plus
+ * `minutes` after local midnight. This is the single source of truth for
+ * "date picker + slider" so every calculation and the trajectory arcs use the
+ * same Date. It also handles DST correctly (the Date constructor resolves the
+ * local time with the offset that is in force on that day).
+ */
+export function instantFromLocalDay(day: Date, minutes: number): Date {
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minutes, 0, 0);
 }
 
 export function minutesOfDay(date: Date): number {
@@ -479,6 +765,32 @@ export function parseDayKey(value: string): Date | null {
   const date = new Date(year, month - 1, day, 0, 0, 0, 0);
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
   return date;
+}
+
+/** UTC offset of the device's time zone at that instant, in minutes (east positive). */
+export function utcOffsetMinutes(date: Date): number {
+  return -date.getTimezoneOffset();
+}
+
+/** "UTC+02:00" / "UTC−05:00" / "UTC+00:00" */
+export function formatUtcOffset(date: Date): string {
+  const total = utcOffsetMinutes(date);
+  const sign = total >= 0 ? "+" : "−";
+  const abs = Math.abs(total);
+  return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+}
+
+/** "2026-12-25 16:09 UTC+02:00" (local time, with the offset of that instant). */
+export function formatLocalDateTime(date: Date, withSeconds = false): string {
+  const seconds = withSeconds ? `:${String(date.getSeconds()).padStart(2, "0")}` : "";
+  return `${dayKey(date)} ${formatClock(date)}${seconds} ${formatUtcOffset(date)}`;
+}
+
+/** "2026-12-25 14:09 UTC" / "2026-12-25 14:09:30 UTC" */
+export function formatUtcDateTime(date: Date, withSeconds = false): string {
+  const iso = date.toISOString(); // 2026-12-25T14:09:30.000Z
+  const base = iso.slice(0, withSeconds ? 19 : 16).replace("T", " ");
+  return `${base} UTC`;
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
