@@ -2,15 +2,18 @@
  * Sunline AR — service worker.
  *
  * Strategy:
- *  - Install: cache the app shell ("/"), its icons and manifest, plus every
- *    hashed /_next/static asset referenced by the shell. That makes the first
- *    offline launch work even though nobody reloaded while online.
- *  - Navigations: network first, fall back to the cached shell.
+ *  - Install: cache the app shell ("/"), the verification page ("/debug"),
+ *    their icons and manifest, plus every hashed /_next/static asset that those
+ *    pages reference. That makes the first offline launch work even though
+ *    nobody reloaded while online.
+ *  - Navigations: network first, fall back to the cached page for that URL,
+ *    then to the cached shell.
  *  - Static assets: cache first, then network (and remember new files).
  */
 
-const VERSION = "sunline-ar-v1";
+const VERSION = "sunline-ar-v2";
 const SHELL = "/";
+const PAGES = ["/", "/debug"];
 const CORE_ASSETS = [
   "/manifest.webmanifest",
   "/icons/icon-192.png",
@@ -29,22 +32,18 @@ async function fetchAndCache(cache, url) {
   }
 }
 
-async function precache() {
-  const cache = await caches.open(VERSION);
-
-  await Promise.all(CORE_ASSETS.map((url) => fetchAndCache(cache, url)));
-
-  const shell = await fetchAndCache(cache, SHELL);
-  if (!shell || !shell.ok) return;
+async function precachePage(cache, url) {
+  const page = await fetchAndCache(cache, url);
+  if (!page || !page.ok) return;
 
   let html = "";
   try {
-    html = await shell.clone().text();
+    html = await page.clone().text();
   } catch (error) {
     return;
   }
 
-  // Collect hashed build assets (scripts, styles, preloads) referenced by the shell.
+  // Collect hashed build assets (scripts, styles, preloads) referenced by the page.
   const assets = new Set();
   const pattern = /(?:src|href)="(\/_next\/static\/[^"]+)"/g;
   let match = pattern.exec(html);
@@ -53,7 +52,15 @@ async function precache() {
     match = pattern.exec(html);
   }
 
-  await Promise.all(Array.from(assets).map((url) => fetchAndCache(cache, url)));
+  await Promise.all(Array.from(assets).map((asset) => fetchAndCache(cache, asset)));
+}
+
+async function precache() {
+  const cache = await caches.open(VERSION);
+  await Promise.all(CORE_ASSETS.map((url) => fetchAndCache(cache, url)));
+  for (const page of PAGES) {
+    await precachePage(cache, page);
+  }
 }
 
 self.addEventListener("install", (event) => {
@@ -93,7 +100,7 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.origin !== self.location.origin) return;
 
-  // App shell navigations: network first, cached shell when offline.
+  // Navigations: network first, cached page for that URL when offline.
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
@@ -102,7 +109,7 @@ self.addEventListener("fetch", (event) => {
             const copy = response.clone();
             try {
               const cache = await caches.open(VERSION);
-              await cache.put(SHELL, copy);
+              await cache.put(request, copy);
             } catch (error) {
               /* cache write is best effort */
             }
@@ -111,8 +118,8 @@ self.addEventListener("fetch", (event) => {
         })
         .catch(async () => {
           const cache = await caches.open(VERSION);
-          const cached = (await cache.match(SHELL)) || (await cache.match(request));
-          return cached || new Response("Sunline AR is offline and the app shell is not cached yet.", {
+          const cached = (await cache.match(request)) || (await cache.match(SHELL));
+          return cached || new Response("Sunline AR is offline and this page is not cached yet.", {
             status: 503,
             headers: { "Content-Type": "text/plain; charset=utf-8" },
           });
