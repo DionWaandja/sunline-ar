@@ -4,10 +4,13 @@ import { useEffect, useState, type CSSProperties, type RefObject } from "react";
 import {
   cardinal16,
   clamp,
+  formatDeclination,
   formatDegrees,
   formatEventTime,
   formatSignedDegrees,
+  observerElevation,
   type GeoPoint,
+  type HeadingReading,
   type HorizontalPosition,
   type MoonInfo,
   type RiseSet,
@@ -15,12 +18,17 @@ import {
 import {
   CALIBRATION_MAX,
   CALIBRATION_MIN,
+  ELEVATION_MAX,
+  ELEVATION_MIN,
   FOV_MAX,
   FOV_MIN,
   FOV_PRESETS,
+  LOW_ACCURACY_METERS,
   TIME_MAX,
   TIME_MIN,
+  formatAccuracy,
   isGeoPoint,
+  isValidElevation,
   type LocationSource,
 } from "@/lib/config";
 
@@ -57,6 +65,12 @@ type Props = {
 
   location: GeoPoint;
   locationSource: LocationSource;
+  /** GPS accuracy in metres, when the position came from GPS. */
+  locationAccuracy: number | null;
+  /** Live compass numbers (null without a compass). */
+  heading: HeadingReading | null;
+  /** Magnetic declination used at the observer, degrees east positive. */
+  declination: number;
   onManualLocation: (point: GeoPoint) => void;
   onLocate: () => Promise<GeoPoint | null>;
 };
@@ -105,6 +119,9 @@ export default function BottomDock({
   onResetCalibration,
   location,
   locationSource,
+  locationAccuracy,
+  heading,
+  declination,
   onManualLocation,
   onLocate,
 }: Props) {
@@ -112,6 +129,7 @@ export default function BottomDock({
   const [panel, setPanel] = useState<TunePanel>(null);
   const [latText, setLatText] = useState(() => location.latitude.toFixed(4));
   const [lonText, setLonText] = useState(() => location.longitude.toFixed(4));
+  const [altText, setAltText] = useState(() => String(Math.round(observerElevation(location))));
   const [locMessage, setLocMessage] = useState<string | null>(null);
   const [locBusy, setLocBusy] = useState(false);
 
@@ -119,7 +137,8 @@ export default function BottomDock({
   useEffect(() => {
     setLatText(location.latitude.toFixed(4));
     setLonText(location.longitude.toFixed(4));
-  }, [location.latitude, location.longitude]);
+    setAltText(String(Math.round(observerElevation(location))));
+  }, [location]);
 
   const togglePanel = (next: Exclude<TunePanel, null>) => {
     setPanel((current) => (current === next ? null : next));
@@ -129,12 +148,17 @@ export default function BottomDock({
   const applyManualLocation = () => {
     const latitude = Number(latText.trim().replace(",", "."));
     const longitude = Number(lonText.trim().replace(",", "."));
+    const altitude = altText.trim() ? Number(altText.trim().replace(",", ".")) : 0;
     if (!isGeoPoint({ latitude, longitude })) {
       setLocMessage("Use latitude −90…90 and longitude −180…180.");
       return;
     }
-    onManualLocation({ latitude, longitude });
-    setLocMessage("Location set.");
+    if (!isValidElevation(altitude)) {
+      setLocMessage(`Altitude must be between ${ELEVATION_MIN} and ${ELEVATION_MAX} m.`);
+      return;
+    }
+    onManualLocation({ latitude, longitude, elevation: altitude });
+    setLocMessage("Location set. All values now use these coordinates.");
   };
 
   const locate = async () => {
@@ -150,6 +174,17 @@ export default function BottomDock({
   const fovBadge = activePreset ? activePreset.label : `${Math.round(hfov)}°`;
   const calBadge = `${calibration > 0 ? "+" : "−"}${Math.abs(calibration).toFixed(1)}°`;
   const scrubFill = (clamp(minutes, TIME_MIN, TIME_MAX) / TIME_MAX) * 100;
+  const lowAccuracy = locationAccuracy !== null && locationAccuracy > LOW_ACCURACY_METERS;
+  const accuracyText =
+    locationAccuracy !== null
+      ? `GPS ${formatAccuracy(locationAccuracy)}`
+      : locationSource === "gps"
+        ? "GPS accuracy unknown"
+        : locationSource === "manual"
+          ? "manual coordinates"
+          : locationSource === "default"
+            ? "default location"
+            : "saved coordinates";
 
   return (
     <section ref={dockRef} className="dock" data-collapsed={collapsed ? "true" : "false"} aria-label="Sun and Moon controls">
@@ -223,34 +258,59 @@ export default function BottomDock({
                 </div>
               </div>
 
-              <div className="readout-events" aria-label="Next rise and set times from the selected time">
-                <span className="event" title="Next sunrise">
+              <div className="readout-events" aria-label="Next rise and set times from the selected time, in local time">
+                <span className="event" title="Next sunrise (local time)">
                   <i className="arrow" aria-hidden="true">
                     ↑
                   </i>
                   <em>Sunrise</em>
                   <b>{formatEventTime(sunEvents.rise, selected)}</b>
                 </span>
-                <span className="event" title="Next sunset">
+                <span className="event" title="Next sunset (local time)">
                   <i className="arrow" aria-hidden="true">
                     ↓
                   </i>
                   <em>Sunset</em>
                   <b>{formatEventTime(sunEvents.set, selected)}</b>
                 </span>
-                <span className="event" title="Next moonrise">
+                <span className="event" title="Next moonrise (local time)">
                   <i className="arrow" aria-hidden="true">
                     ↑
                   </i>
                   <em>Moonrise</em>
                   <b>{formatEventTime(moonEvents.rise, selected)}</b>
                 </span>
-                <span className="event" title="Next moonset">
+                <span className="event" title="Next moonset (local time)">
                   <i className="arrow" aria-hidden="true">
                     ↓
                   </i>
                   <em>Moonset</em>
                   <b>{formatEventTime(moonEvents.set, selected)}</b>
+                </span>
+              </div>
+
+              <div className="readout-meta">
+                <span
+                  className="meta-item"
+                  title="Compass heading (magnetic), the declination used for this place, and the true heading. The calibrate slider adds a small offset on top of true north."
+                >
+                  <em>Heading</em>{" "}
+                  {heading ? (
+                    <>
+                      mag <b>{formatDegrees(heading.magnetic)}</b> · decl <b>{formatDeclination(heading.declination)}</b> · true{" "}
+                      <b>{formatDegrees(heading.trueHeading)}</b>
+                    </>
+                  ) : (
+                    <>
+                      decl <b>{formatDeclination(declination)}</b> · no compass (drag to look)
+                    </>
+                  )}
+                </span>
+                <span
+                  className={lowAccuracy ? "meta-item is-warn" : "meta-item"}
+                  title="Altitude above sea level and position accuracy used for refraction, parallax and the sky position"
+                >
+                  <em>Position</em> alt <b>{Math.round(observerElevation(location))} m</b> · {accuracyText}
                 </span>
               </div>
             </div>
@@ -297,9 +357,9 @@ export default function BottomDock({
             </div>
 
             {panel === "calibrate" ? (
-              <div className="tune-panel" role="group" aria-label="Compass calibration and location">
+              <div className="tune-panel" role="group" aria-label="Fine heading correction and location">
                 <div className="panel-head">
-                  <span>Compass calibration</span>
+                  <span>Fine correction on top of true north</span>
                   <output className="panel-value">{formatSignedDegrees(calibration)}</output>
                 </div>
                 <input
@@ -311,11 +371,12 @@ export default function BottomDock({
                   value={calibration}
                   onChange={(event) => onCalibration(Number(event.target.value))}
                   style={fillStyle(((calibration - CALIBRATION_MIN) / (CALIBRATION_MAX - CALIBRATION_MIN)) * 100)}
-                  aria-label="Compass calibration offset in degrees, minus 30 to plus 30"
+                  aria-label="Fine heading correction on top of true north, minus 30 to plus 30 degrees"
                   aria-valuetext={formatSignedDegrees(calibration)}
                 />
                 <p className="panel-hint">
-                  Slide until the virtual Sun or Moon sits on the real one.
+                  The compass heading plus the local declination already gives true north. Keep this at 0° unless the overlay sits
+                  to one side of the real Sun or Moon. Then slide left or right until they line up.
                   {calibration !== 0 ? (
                     <>
                       {" "}
@@ -356,19 +417,42 @@ export default function BottomDock({
                         onChange={(event) => setLonText(event.target.value)}
                       />
                     </div>
+                    <div className="coord-field compact">
+                      <label htmlFor="dock-alt">Alt m</label>
+                      <input
+                        id="dock-alt"
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="0"
+                        value={altText}
+                        onChange={(event) => setAltText(event.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="loc-row loc-actions">
                     <button type="button" className="btn-small" onClick={applyManualLocation}>
                       Set
                     </button>
                     <button type="button" className="btn-small btn-ghost-small" onClick={locate} disabled={locBusy}>
-                      {locBusy ? "…" : "GPS"}
+                      {locBusy ? "…" : "Use GPS"}
                     </button>
+                    {locMessage ? (
+                      <span className="panel-hint loc-msg" role="status">
+                        {locMessage}
+                      </span>
+                    ) : null}
                   </div>
-                  {locMessage ? (
-                    <p className="panel-hint" role="status">
-                      {locMessage}
-                    </p>
-                  ) : null}
+                  <p className="panel-hint">
+                    Latitude, longitude and altitude (metres above sea level) drive every calculation: sky position, refraction,
+                    the Moon parallax, declination and rise/set times.
+                  </p>
                 </div>
+
+                <a className="verify-link" href="/debug">
+                  Verify numbers: raw SunCalc vs corrected →
+                </a>
               </div>
             ) : null}
 
