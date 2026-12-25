@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { isValidLatitude, isValidLongitude, type GeoPoint } from "@/lib/astro";
+import { ELEVATION_MAX, ELEVATION_MIN, isValidElevation } from "@/lib/config";
 
 export type LaunchPhase = "idle" | "starting" | "need-location";
 
@@ -15,32 +16,53 @@ type Props = {
   onFallbackLocation: (point: GeoPoint | null) => void;
 };
 
-function parseCoords(latText: string, lonText: string): { point: GeoPoint | null; error: string | null } {
+function parseCoords(
+  latText: string,
+  lonText: string,
+  altText: string,
+): { point: GeoPoint | null; error: string | null } {
   const latTrim = latText.trim().replace(",", ".");
   const lonTrim = lonText.trim().replace(",", ".");
+  const altTrim = altText.trim().replace(",", ".");
   if (!latTrim && !lonTrim) return { point: null, error: null };
   if (!latTrim || !lonTrim) return { point: null, error: "Enter both latitude and longitude." };
   const latitude = Number(latTrim);
   const longitude = Number(lonTrim);
+  const elevation = altTrim ? Number(altTrim) : 0;
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     return { point: null, error: "Coordinates must be numbers, for example 35.012 and 33.045." };
   }
   if (!isValidLatitude(latitude)) return { point: null, error: "Latitude must be between −90 and 90." };
   if (!isValidLongitude(longitude)) return { point: null, error: "Longitude must be between −180 and 180." };
-  return { point: { latitude, longitude }, error: null };
+  if (!isValidElevation(elevation)) {
+    return { point: null, error: `Altitude must be between ${ELEVATION_MIN} and ${ELEVATION_MAX} m.` };
+  }
+  return { point: { latitude, longitude, elevation }, error: null };
 }
 
 type CoordFieldsProps = {
   idPrefix: string;
   latText: string;
   lonText: string;
+  altText: string;
   latPlaceholder: string;
   lonPlaceholder: string;
   onLat: (value: string) => void;
   onLon: (value: string) => void;
+  onAlt: (value: string) => void;
 };
 
-function CoordFields({ idPrefix, latText, lonText, latPlaceholder, lonPlaceholder, onLat, onLon }: CoordFieldsProps) {
+function CoordFields({
+  idPrefix,
+  latText,
+  lonText,
+  altText,
+  latPlaceholder,
+  lonPlaceholder,
+  onLat,
+  onLon,
+  onAlt,
+}: CoordFieldsProps) {
   return (
     <div className="coord-grid">
       <div className="coord-field">
@@ -71,6 +93,20 @@ function CoordFields({ idPrefix, latText, lonText, latPlaceholder, lonPlaceholde
           onChange={(event) => onLon(event.target.value)}
         />
       </div>
+      <div className="coord-field span-2">
+        <label htmlFor={`${idPrefix}-alt`}>Altitude above sea level (m, optional)</label>
+        <input
+          id={`${idPrefix}-alt`}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="0"
+          value={altText}
+          onChange={(event) => onAlt(event.target.value)}
+        />
+      </div>
     </div>
   );
 }
@@ -79,6 +115,7 @@ export default function LaunchOverlay({ phase, note, defaultLocation, onStart, o
   const [manualOpen, setManualOpen] = useState(false);
   const [latText, setLatText] = useState("");
   const [lonText, setLonText] = useState("");
+  const [altText, setAltText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const busy = phase === "starting";
@@ -89,7 +126,7 @@ export default function LaunchOverlay({ phase, note, defaultLocation, onStart, o
   const handleStartClick = () => {
     if (busy) return;
     setError(null);
-    const parsed = parseCoords(latText, lonText);
+    const parsed = parseCoords(latText, lonText, altText);
     if (parsed.error) {
       setError(parsed.error);
       return;
@@ -100,7 +137,7 @@ export default function LaunchOverlay({ phase, note, defaultLocation, onStart, o
   const handleFallbackSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
-    const parsed = parseCoords(latText, lonText);
+    const parsed = parseCoords(latText, lonText, altText);
     if (!parsed.point) {
       setError(parsed.error ?? "Enter both latitude and longitude, or continue with the default location.");
       return;
@@ -155,17 +192,19 @@ export default function LaunchOverlay({ phase, note, defaultLocation, onStart, o
             <form className="launch-card" onSubmit={handleFallbackSubmit} noValidate>
               <p className="launch-card-title">Location unavailable</p>
               <p className="launch-card-text">
-                GPS did not answer and no earlier position is saved. Enter your latitude and longitude, or continue from the default
-                spot ({defaultLat}, {defaultLon}).
+                GPS did not answer and no earlier position is saved. Enter your latitude, longitude and (if you know it) altitude,
+                or continue from the default spot ({defaultLat}, {defaultLon}).
               </p>
               <CoordFields
                 idPrefix="fallback"
                 latText={latText}
                 lonText={lonText}
+                altText={altText}
                 latPlaceholder={defaultLat}
                 lonPlaceholder={defaultLon}
                 onLat={setLatText}
                 onLon={setLonText}
+                onAlt={setAltText}
               />
               {error ? (
                 <p className="form-error" role="alert">
@@ -218,10 +257,12 @@ export default function LaunchOverlay({ phase, note, defaultLocation, onStart, o
                     idPrefix="manual"
                     latText={latText}
                     lonText={lonText}
+                    altText={altText}
                     latPlaceholder="35.000"
                     lonPlaceholder="33.000"
                     onLat={setLatText}
                     onLon={setLonText}
+                    onAlt={setAltText}
                   />
                   <button
                     type="button"
@@ -230,6 +271,7 @@ export default function LaunchOverlay({ phase, note, defaultLocation, onStart, o
                       setManualOpen(false);
                       setLatText("");
                       setLonText("");
+                      setAltText("");
                       setError(null);
                     }}
                   >
