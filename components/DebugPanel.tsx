@@ -76,6 +76,11 @@ export default function DebugPanel() {
 
   // Start from the coordinates the tracker saved on this device, if any.
   useEffect(() => {
+    if (process.env.NODE_ENV === "production" && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {
+        /* offline support is optional */
+      });
+    }
     try {
       const raw = window.localStorage.getItem(STORAGE_KEYS.location);
       if (!raw) return;
