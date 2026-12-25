@@ -18,6 +18,7 @@ import {
   wrap360,
   type CameraView,
   type EdgeArrow,
+  type HeadingReading,
   type HorizontalPosition,
   type MoonInfo,
   type ScreenInsets,
@@ -34,8 +35,12 @@ type Props = {
   hfov: number;
   vfov: number;
   calibration: number;
+  /** Magnetic declination at the observer, degrees east positive. */
+  declination: number;
   insets: ScreenInsets;
   onSensorModeChange: (mode: SensorMode) => void;
+  /** Live compass numbers for the readout (null when there is no compass). */
+  onHeading?: (reading: HeadingReading | null) => void;
 };
 
 /* ------------------------------------------------------------------ */
@@ -385,19 +390,40 @@ function drawHorizon(ctx: CanvasRenderingContext2D, view: CameraView, pal: Palet
 const SENSOR_WAIT_MS = 1500;
 const SENSOR_SMOOTHING_MS = 85;
 
-export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibration, insets, onSensorModeChange }: Props) {
+export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibration, declination, insets, onSensorModeChange, onHeading }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const latestRef = useRef({ sun, moon, samples, night, hfov, vfov, calibration, insets });
+  const latestRef = useRef({ sun, moon, samples, night, hfov, vfov, calibration, declination, insets });
   useEffect(() => {
-    latestRef.current = { sun, moon, samples, night, hfov, vfov, calibration, insets };
-  }, [sun, moon, samples, night, hfov, vfov, calibration, insets]);
+    latestRef.current = { sun, moon, samples, night, hfov, vfov, calibration, declination, insets };
+  }, [sun, moon, samples, night, hfov, vfov, calibration, declination, insets]);
 
   const modeCallbackRef = useRef(onSensorModeChange);
   useEffect(() => {
     modeCallbackRef.current = onSensorModeChange;
   }, [onSensorModeChange]);
+
+  // Report the live compass numbers at most a few times per second.
+  const headingCallbackRef = useRef<Props["onHeading"]>(onHeading);
+  useEffect(() => {
+    headingCallbackRef.current = onHeading;
+  }, [onHeading]);
+  const headingReportRef = useRef<{ key: string; at: number }>({ key: "none", at: 0 });
+  const reportHeading = (reading: HeadingReading | null) => {
+    const now = performance.now();
+    const report = headingReportRef.current;
+    if (reading === null) {
+      if (report.key === "none") return;
+      headingReportRef.current = { key: "none", at: now };
+      headingCallbackRef.current?.(null);
+      return;
+    }
+    const key = `${reading.magnetic.toFixed(1)}|${reading.declination.toFixed(2)}|${reading.pitch.toFixed(0)}`;
+    if (key === report.key && now - report.at < 1500) return;
+    headingReportRef.current = { key, at: now };
+    headingCallbackRef.current?.(reading);
+  };
 
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
   const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
@@ -479,7 +505,8 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
       if (event.alpha == null || event.beta == null) return false;
       const gamma = typeof event.gamma === "number" ? event.gamma : 0;
 
-      // iOS Safari: `deviceorientation` carries a true compass heading.
+      // iOS Safari: `deviceorientation` carries `webkitCompassHeading` (degrees from magnetic north).
+      // Android `deviceorientationabsolute` alpha is also referenced to magnetic north.
       const webkit = (event as DeviceOrientationEvent & { webkitCompassHeading?: number }).webkitCompassHeading;
       let alpha = event.alpha;
       if (typeof webkit === "number" && Number.isFinite(webkit) && webkit >= 0) {
@@ -605,14 +632,31 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
       basePitch = sensor.manualPitch;
     }
 
+    // baseHeading is relative to true north in drag mode, and relative to
+    // magnetic north in sensor mode. Add the declination in sensor mode so the
+    // sky is drawn against true north, then add the fine calibration offset.
+    const trueHeading = sensor.mode === "sensor" && sensor.hasTarget ? wrap360(baseHeading + props.declination) : wrap360(baseHeading);
     const view: CameraView = {
-      heading: wrap360(baseHeading + props.calibration),
+      heading: wrap360(trueHeading + props.calibration),
       pitch: basePitch,
       hfov: props.hfov,
       vfov: props.vfov,
       width,
       height,
     };
+
+    // Numbers for the readout: magnetic heading, declination, true heading.
+    if (sensor.mode === "sensor" && sensor.hasTarget) {
+      const magnetic = wrap360(sensor.heading);
+      reportHeading({
+        magnetic,
+        declination: props.declination,
+        trueHeading: wrap360(magnetic + props.declination),
+        pitch: sensor.pitch,
+      });
+    } else {
+      reportHeading(null);
+    }
     const pal = props.night ? NIGHT_PALETTE : DAY_PALETTE;
 
     drawTrajectory(ctx, props.samples, "sun", view, pal);
