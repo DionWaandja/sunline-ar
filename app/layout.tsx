@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./extra.css";
 
 const siteDescription =
   "Sunline AR is an offline-ready AR Sun and Moon camera tracker for outdoor and canyon photographers. Point your phone at the ridge and see the real Sun and Moon over the sky.";
@@ -18,6 +19,7 @@ export const metadata: Metadata = {
     icon: [
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
     ],
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
