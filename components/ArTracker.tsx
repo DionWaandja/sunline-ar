@@ -1,16 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import ArCanvas, { type SensorMode } from "./ArCanvas";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ArCanvas, { type PathMarker, type SensorHealth, type SensorMode } from "./ArCanvas";
 import BottomDock from "./BottomDock";
+import CameraHelp from "./CameraHelp";
+import CompassCheck from "./CompassCheck";
 import LaunchOverlay from "./LaunchOverlay";
 import {
   clamp,
   dayKey,
   formatClock,
   formatDayLabel,
+  formatDeclination,
   getDeclination,
   getMoonInfo,
+  getMoonPosition,
   getNextMoonEvents,
   getNextSunEvents,
   getSunPosition,
@@ -25,6 +29,7 @@ import {
   type HeadingReading,
   type ScreenInsets,
 } from "@/lib/astro";
+import { createCompassCheck, type CompassCheck as CompassCheckModel, type CompassCheckState } from "@/lib/compass";
 import {
   CALIBRATION_MAX,
   CALIBRATION_MIN,
@@ -39,8 +44,12 @@ import {
   isGeoPoint,
   type LocationSource,
 } from "@/lib/config";
+import { getDayTimeline } from "@/lib/day";
 
 type Phase = "idle" | "starting" | "need-location" | "active";
+
+/** What happened when the camera was requested. */
+type CameraState = "idle" | "live" | "denied" | "notfound" | "unsupported" | "error";
 
 /* ------------------------------------------------------------------ */
 /* Browser helpers (called only from event handlers / effects)         */
@@ -131,13 +140,15 @@ function getCurrentPositionOnce(timeoutMs = 9000): Promise<PositionResult | null
   });
 }
 
-type CameraResult = { ok: true; stream: MediaStream } | { ok: false; reason: string };
+type CameraResult =
+  | { ok: true; stream: MediaStream }
+  | { ok: false; code: Exclude<CameraState, "idle" | "live">; reason: string };
 
 async function startCamera(): Promise<CameraResult> {
   try {
     const media = navigator.mediaDevices;
     if (!media || typeof media.getUserMedia !== "function") {
-      return { ok: false, reason: "Camera access is not available in this browser." };
+      return { ok: false, code: "unsupported", reason: "Camera access is not available in this browser." };
     }
     // Rear camera, exactly as requested; audio is not needed.
     const stream = await media.getUserMedia({ video: { facingMode: "environment" } });
@@ -145,12 +156,12 @@ async function startCamera(): Promise<CameraResult> {
   } catch (error) {
     const name = error instanceof DOMException ? error.name : "";
     if (name === "NotAllowedError" || name === "SecurityError") {
-      return { ok: false, reason: "Camera permission was denied." };
+      return { ok: false, code: "denied", reason: "Camera permission was denied." };
     }
     if (name === "NotFoundError" || name === "OverconstrainedError") {
-      return { ok: false, reason: "No rear camera was found." };
+      return { ok: false, code: "notfound", reason: "No rear camera was found." };
     }
-    return { ok: false, reason: "The camera could not be started." };
+    return { ok: false, code: "error", reason: "The camera could not be started." };
   }
 }
 
@@ -209,6 +220,15 @@ export default function ArTracker() {
   const [cameraOn, setCameraOn] = useState(false);
   const [sensorMode, setSensorMode] = useState<SensorMode>("pending");
   const [heading, setHeading] = useState<HeadingReading | null>(null);
+  const [cameraState, setCameraState] = useState<CameraState>("idle");
+  const [sensorHealth, setSensorHealth] = useState<SensorHealth | null>(null);
+
+  /* ---------- Sheets: compass check and help ---------- */
+  const [compassOpen, setCompassOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [checkState, setCheckState] = useState<CompassCheckState | null>(null);
+  const checkRef = useRef<CompassCheckModel | null>(null);
+  if (!checkRef.current) checkRef.current = createCompassCheck();
 
   /* ---------- Settings ---------- */
   const [nightMode, setNightMode] = useState(false);
@@ -370,10 +390,57 @@ export default function ArTracker() {
   /* ---------- Astronomy (local, no network) ---------- */
   const sun = useMemo(() => getSunPosition(selectedDate, location), [selectedDate, location]);
   const moon = useMemo(() => getMoonInfo(selectedDate, location), [selectedDate, location]);
-  const samples = useMemo(() => sampleDayTrajectory(new Date(dayStartMs), location, 15), [dayStartMs, location]);
+  // 5-minute steps keep the day paths smooth on screen (15-minute steps looked segmented when zoomed in).
+  const samples = useMemo(() => sampleDayTrajectory(new Date(dayStartMs), location, 5), [dayStartMs, location]);
   const sunEvents = useMemo(() => getNextSunEvents(eventAnchor, location), [eventAnchor, location]);
   const moonEvents = useMemo(() => getNextMoonEvents(eventAnchor, location), [eventAnchor, location]);
   const declination = useMemo(() => getDeclination(declinationAnchor, location), [declinationAnchor, location]);
+
+  /* ---------- Day timeline: rise, set, solar noon, golden and blue hour ---------- */
+  const timeline = useMemo(() => getDayTimeline(new Date(dayStartMs), location), [dayStartMs, location]);
+  const pathMarkers = useMemo<PathMarker[]>(() => {
+    const out: PathMarker[] = [];
+    const inDay = (time: Date | null): time is Date =>
+      time !== null && time.getTime() >= timeline.dayStart.getTime() && time.getTime() < timeline.dayEnd.getTime();
+    const add = (id: string, body: "sun" | "moon", time: Date | null, name: string) => {
+      if (!inDay(time)) return;
+      const position = body === "sun" ? getSunPosition(time, location) : getMoonPosition(time, location);
+      out.push({ id, body, azimuth: position.azimuth, altitude: position.altitude, label: `${name} ${formatClock(time)}` });
+    };
+    add("sunrise", "sun", timeline.sunrise, "Sunrise");
+    add("noon", "sun", timeline.solarNoon, "Noon");
+    add("sunset", "sun", timeline.sunset, "Sunset");
+    add("moonrise", "moon", timeline.moonrise, "Moonrise");
+    add("moonset", "moon", timeline.moonset, "Moonset");
+    return out;
+  }, [timeline, location]);
+
+  /** The next solar noon after the selected time (today, or tomorrow). */
+  const nextSolarNoon = useMemo(() => {
+    if (timeline.solarNoon && timeline.solarNoon.getTime() > selectedDate.getTime()) return timeline.solarNoon;
+    return getDayTimeline(new Date(timeline.dayEnd), location).solarNoon;
+  }, [timeline, selectedDate, location]);
+
+  /* ---------- Compass check: poll the measured state while the sheet is open ---------- */
+  useEffect(() => {
+    if (!compassOpen) {
+      setCheckState(null);
+      return;
+    }
+    const tick = () => setCheckState(checkRef.current ? checkRef.current.state() : null);
+    tick();
+    const id = window.setInterval(tick, 150);
+    return () => window.clearInterval(id);
+  }, [compassOpen]);
+
+  const handleCompassSample = useCallback((magnetic: number) => {
+    checkRef.current?.push(magnetic);
+  }, []);
+
+  const restartCompassCheck = useCallback(() => {
+    checkRef.current = createCompassCheck();
+    setCheckState(checkRef.current.state());
+  }, []);
 
   const vfov = verticalFovFor(hfov);
   const insets = useMemo<ScreenInsets>(() => ({ top: topHeight, right: 0, bottom: dockHeight, left: 0 }), [topHeight, dockHeight]);
@@ -404,6 +471,24 @@ export default function ArTracker() {
     if (live) setMinutes(minutesOfDay(new Date(nowMinuteMs)));
     setLive(false);
     setDateStr(value);
+  };
+
+  /** Show a chosen instant as planning time (local day + minute of day). */
+  const showInstant = (target: Date) => {
+    setLive(false);
+    setDateStr(dayKey(target));
+    setMinutes(clamp(minutesOfDay(target), TIME_MIN, TIME_MAX));
+  };
+
+  /** Step the selected time by a number of minutes (for example +15 or −60). */
+  const handleStep = (deltaMinutes: number) => {
+    showInstant(new Date(selectedDate.getTime() + deltaMinutes * 60_000));
+  };
+
+  /** Jump to an event instant (sunrise, solar noon, sunset, next moonrise). */
+  const handleJump = (target: Date | null) => {
+    if (!target) return;
+    showInstant(target);
   };
 
   /* ---------- Handlers: location ---------- */
@@ -458,6 +543,7 @@ export default function ArTracker() {
     const cameraPromise = startCamera();
 
     const camera = await cameraPromise;
+    if (aliveRef.current) setCameraState(camera.ok ? "live" : camera.code);
     adoptStream(camera.ok ? camera.stream : null);
     if (!aliveRef.current) return;
     if (!camera.ok) setStartNote(`${camera.reason} Continuing without live video.`);
@@ -508,15 +594,83 @@ export default function ArTracker() {
   const displayedDate = dayKey(selectedDate);
   const clockText = formatClock(selectedDate);
   const dayLabel = formatDayLabel(selectedDate);
-  const sourceLabel =
-    locationSource === "gps" ? "GPS" : locationSource === "cached" ? "Last known" : locationSource === "manual" ? "Manual" : "Default";
-  const accuracyChip =
-    locationAccuracy === null
-      ? ""
-      : ` ±${locationAccuracy < 10 ? locationAccuracy.toFixed(1) : Math.round(locationAccuracy)} m`;
-  const locationLabel = `${sourceLabel} ${location.latitude.toFixed(2)}°, ${location.longitude.toFixed(2)}°${accuracyChip}`;
-  const lowAccuracy = locationAccuracy !== null && locationAccuracy > LOW_ACCURACY_METERS;
-  const sensorLabel = sensorMode === "sensor" ? "Compass live" : sensorMode === "drag" ? "Drag to look" : "Sensors…";
+
+  /* ---------- Sensor health strip (plain words, safe when a sensor is missing) ---------- */
+  type Tone = "ok" | "warn" | "off" | "plain";
+  const metres = (accuracy: number) => `±${accuracy < 10 ? accuracy.toFixed(1) : Math.round(accuracy)} m`;
+
+  let camTone: Tone = "off";
+  let camText = "Not started";
+  if (cameraState === "live") {
+    camTone = "ok";
+    camText = "Live video";
+  } else if (cameraState === "denied") {
+    camTone = "warn";
+    camText = "Permission denied";
+  } else if (cameraState === "notfound") {
+    camTone = "warn";
+    camText = "No camera";
+  } else if (cameraState === "unsupported") {
+    camTone = "warn";
+    camText = "Not available here";
+  } else if (cameraState === "error") {
+    camTone = "warn";
+    camText = "Could not start";
+  }
+
+  let gpsTone: Tone = "off";
+  let gpsText = "default place";
+  if (locationSource === "gps") {
+    if (locationAccuracy === null) {
+      gpsTone = "ok";
+      gpsText = "Fix, accuracy unknown";
+    } else if (locationAccuracy > LOW_ACCURACY_METERS) {
+      gpsTone = "warn";
+      gpsText = `${metres(locationAccuracy)} · weak`;
+    } else {
+      gpsTone = "ok";
+      gpsText = metres(locationAccuracy);
+    }
+  } else if (locationSource === "cached") {
+    gpsTone = locationAccuracy !== null && locationAccuracy > LOW_ACCURACY_METERS ? "warn" : "ok";
+    gpsText = locationAccuracy !== null ? `last known ${metres(locationAccuracy)}` : "last known";
+  } else if (locationSource === "manual") {
+    gpsTone = "off";
+    gpsText = "manual place";
+  }
+
+  const absolute = sensorHealth?.absolute ?? false;
+  const compassAccuracy = sensorHealth?.accuracy ?? null;
+  let compassTone: Tone = "off";
+  let compassText = "starting…";
+  if (sensorMode === "sensor") {
+    if (compassAccuracy !== null && compassAccuracy < 0) {
+      compassTone = "warn";
+      compassText = "not calibrated";
+    } else if (compassAccuracy !== null && compassAccuracy > 30) {
+      compassTone = "warn";
+      compassText = `±${Math.round(compassAccuracy)}° · unreliable`;
+    } else if (compassAccuracy !== null) {
+      compassTone = "ok";
+      compassText = `±${Math.round(compassAccuracy)}°`;
+    } else {
+      compassTone = "ok";
+      compassText = "live";
+    }
+  } else if (sensorMode === "drag") {
+    compassTone = "warn";
+    compassText = "none, drag";
+  }
+
+  let absTone: Tone = "off";
+  let absText = "…";
+  if (sensorMode === "sensor") {
+    absTone = absolute ? "ok" : "warn";
+    absText = absolute ? "yes" : "no (relative)";
+  } else if (sensorMode === "drag") {
+    absTone = "warn";
+    absText = "no";
+  }
 
   const handleSensorModeChange = (mode: SensorMode) => {
     setSensorMode(mode);
@@ -542,39 +696,80 @@ export default function ArTracker() {
               sun={sun}
               moon={moon}
               samples={samples}
+              markers={pathMarkers}
               night={nightMode}
               hfov={hfov}
               vfov={vfov}
               calibration={calibration}
               declination={declination}
               insets={insets}
+              sampling={compassOpen}
               onSensorModeChange={handleSensorModeChange}
               onHeading={setHeading}
+              onSensorHealth={setSensorHealth}
+              onCompassSample={handleCompassSample}
             />
           </div>
 
           <div className="top-strip" ref={topRef}>
-            <div className="brand-chip">
-              <svg className="brand-mark small" viewBox="0 0 32 32" aria-hidden="true">
-                <circle cx="16" cy="16" r="14.6" fill="rgba(6,10,16,0.55)" stroke="rgba(255,255,255,0.28)" strokeWidth="1.1" />
-                <circle cx="12.6" cy="16.8" r="4.8" fill="currentColor" />
-                <path d="M5.6 18.6 H26.4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.3" />
-                <circle cx="21.4" cy="11.1" r="2.9" fill="currentColor" />
-              </svg>
-              <span>Sunline</span>
+            <div className="top-row">
+              <div className="brand-chip">
+                <svg className="brand-mark small" viewBox="0 0 32 32" aria-hidden="true">
+                  <circle cx="16" cy="16" r="14.6" fill="rgba(6,10,16,0.55)" stroke="rgba(255,255,255,0.28)" strokeWidth="1.1" />
+                  <circle cx="12.6" cy="16.8" r="4.8" fill="currentColor" />
+                  <path d="M5.6 18.6 H26.4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.3" />
+                  <circle cx="21.4" cy="11.1" r="2.9" fill="currentColor" />
+                </svg>
+                <span>Sunline</span>
+              </div>
+              <div className="top-actions">
+                <span
+                  className="calc-badge"
+                  title="Sun and Moon positions are calculated from the astronomy engine for this time and place. The camera does not detect them in the picture."
+                >
+                  Calculated
+                </span>
+                <button
+                  type="button"
+                  className="help-btn"
+                  onClick={() => setCompassOpen(true)}
+                  aria-label="Compass check: figure of eight calibration"
+                  title="Compass check"
+                >
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M15.4 8.6l-2 4.8-4.8 2 2-4.8z" />
+                  </svg>
+                </button>
+                <button type="button" className="help-btn" onClick={() => setHelpOpen(true)} aria-label="How this screen works" title="How this screen works">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M9.5 9.4a2.6 2.6 0 1 1 3.8 2.3c-.8.5-1.3 1.1-1.3 2.1" />
+                    <circle cx="12" cy="17.1" r="0.9" fill="currentColor" stroke="none" />
+                  </svg>
+                </button>
+              </div>
             </div>
-            <div className="top-chips">
-              <span
-                className={lowAccuracy ? "chip chip-warn" : "chip"}
-                title={`${sourceLabel} position · altitude ${Math.round(observerElevation(location))} m${
-                  locationAccuracy !== null ? ` · GPS accuracy ±${locationAccuracy.toFixed(1)} m` : ""
-                }`}
-              >
-                <i className="chip-dot" aria-hidden="true" />
-                {locationLabel}
+            <div className="sensor-strip" role="status" aria-label="Sensor status" title={`Place ${location.latitude.toFixed(2)}°, ${location.longitude.toFixed(2)}° · altitude ${Math.round(observerElevation(location))} m`}>
+              <span className={`sensor-chip is-${camTone}`}>
+                <em>Camera</em>
+                <b>{camText}</b>
               </span>
-              <span className="chip" title={sensorMode === "sensor" ? "Compass and tilt are driving the view" : "Drag the sky to pan and tilt"}>
-                {sensorLabel}
+              <span className={`sensor-chip is-${gpsTone}`}>
+                <em>GPS</em>
+                <b>{gpsText}</b>
+              </span>
+              <span className={`sensor-chip is-${compassTone}`}>
+                <em>Compass</em>
+                <b>{compassText}</b>
+              </span>
+              <span className={`sensor-chip is-${absTone}`}>
+                <em>Absolute orient.</em>
+                <b>{absText}</b>
+              </span>
+              <span className="sensor-chip is-plain">
+                <em>Declination</em>
+                <b>{formatDeclination(declination)}</b>
               </span>
             </div>
           </div>
@@ -602,6 +797,11 @@ export default function ArTracker() {
             onScrub={handleScrub}
             onDateChange={handleDateChange}
             onNow={handleNow}
+            timeline={timeline}
+            nextSolarNoon={nextSolarNoon}
+            onStep={handleStep}
+            onJump={handleJump}
+            onOpenCompass={() => setCompassOpen(true)}
             hfov={hfov}
             vfov={vfov}
             onFov={setHfov}
@@ -616,6 +816,17 @@ export default function ArTracker() {
             onManualLocation={handleManualLocation}
             onLocate={handleLocate}
           />
+
+          <CompassCheck
+            open={compassOpen}
+            hasCompass={sensorMode === "sensor"}
+            absolute={absolute}
+            sensorAccuracy={compassAccuracy}
+            state={checkState}
+            onClose={() => setCompassOpen(false)}
+            onRestart={restartCompassCheck}
+          />
+          <CameraHelp open={helpOpen} onClose={() => setHelpOpen(false)} onOpenCompass={() => setCompassOpen(true)} />
         </>
       ) : (
         <LaunchOverlay
