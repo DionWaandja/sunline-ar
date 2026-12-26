@@ -60,8 +60,9 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
     moon count, the display factor in use and the accuracy note. All facts live in
     `lib/solarFacts.ts` (NASA NSSDC fact sheets, accessed December 2026).
   - **Time** — a date and time field (local time, UTC shown), −1 d / +1 d steps, play forwards
-    and reverse, and **Now**; the time is the shared store in `lib/sharedTime.ts`, so Home and
-    Observatory follow it.
+    and reverse, and **Now**; the time and the playing state are the shared store in
+    `lib/sharedTime.ts`, so Home, the Observatory and the Camera follow them, and play keeps
+    running when another tab opens.
   - **Honesty** — a permanent line on the screen says positions are calculated from the
     astronomy-engine ephemeris for the selected time, that sizes, distances and belt density may
     be exaggerated, and that nothing is a photograph. A legend and a help sheet say what is
@@ -72,6 +73,43 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
     when the document is hidden; all geometries, textures and materials are disposed on unmount;
     large touch targets, screen-reader labels, arrow-key navigation in the body list, and
     reduced-motion (instant camera moves).
+- **Seamless transitions (Stage 6)** — moving between the four screens is a cross-fade, not a hard
+  cut. The new screen fades and rises in on top while the old screen fades out below it; both use
+  the same easing and the same 380 ms in every direction, and the old screen stays drawn until
+  the new one covers it, so no blank frame shows. The tab bar stays live during the change, and
+  tapping another tab mid-fade switches at once. Every screen is kept after its first visit (the
+  3D code still loads only when its tab first opens); a screen that is not on show stops drawing
+  and hides with `display: none`. With reduced motion the change is a short fade only.
+  - **State carried across screens**: the time and date, the playing state, the observer's place
+    (`lib/sharedLocation.ts`) and the picked body (`lib/sharedFocus.ts`) live in shared stores,
+    so they are the same on every screen. The Solar System selection and view, the Observatory
+    view and the Camera view are kept when you come back.
+  - **Picked body**: tap the Sun or Moon card on Home, the Sun or Moon row in the Observatory, a
+    body in the Solar System, or the Sun/Moon tile in the Camera dock. The Camera turns its
+    calculated view to the Sun or Moon when one of those was picked; the Solar System selects the
+    picked body. Camera picks are of calculated positions only, never a detection in the picture.
+- **3D globe (Stage 7)** — the **Camera** tab now opens on a MapLibre GL 3D globe
+  (`projection: { type: 'globe' }`), with a view switcher **3D Globe | AR Camera** above the dock.
+  - **Map** — dark grey base tiles (Esri, no key), scroll or pinch to zoom to the cursor, drag to
+    turn the globe, two-finger tilt and bearing (`touchPitch`), and `flyTo` buttons **My Location**,
+    **Sun**, **Moon** and **Reset Globe**. The service worker keeps the last viewed tiles (up to 400,
+    `sunline-tiles-v1`). If tiles fail offline, a drawn dark-navy globe with graticule lines takes
+    over (`FallbackGlobe.tsx`) and every layer, toggle and fly-to still works; **Retry map** brings
+    the tiles back.
+  - **Calculated layers** — gold Sun ground track and silver Moon ground track (24 h, sampled
+    every 12 min: solid future, dashed past, with direction arrows), a pulsing teal My Location
+    marker, a Sun marker at the calculated subsolar point and a Moon marker at the calculated
+    sublunar point with the lit percentage. The night side is a shaded polygon. Every line is
+    split at ±180° so nothing streaks across the map. All of this math lives in `lib/astro.ts`.
+  - **HUD** — a collapsible floating panel (starts closed on a phone) with the colour key, the live
+    lat/lng of the Sun and Moon with distance and bearing from My Location, toggles for Sun Line,
+    Moon Line, Day/Night Shadow and Lat/Lng Grid, and the fly-to buttons. The dock's time scrubber,
+    date and **Now** are the same shared time, so moving them moves the markers, tracks and shadow.
+  - **AR Camera view** — the Stage 3 camera screen is unchanged behind the switcher; the switcher
+    also sits on the AR start screen. The globe map is disposed when you switch to the camera.
+  - **No new `suncalc`** — the globe uses the same validated engine, `astronomy-engine`, as every
+    other screen. No `suncalc` code was added; `suncalc` stays only in the `/debug` verification
+    page.
 - **Navigation** — four tabs: **Home**, **Observatory**, **Camera**, **Solar System**. All four
   screens work.
 - **Design** — deep midnight black, navy and charcoal surfaces, solar gold and lunar silver
@@ -131,7 +169,8 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
 - **Works offline** — web app manifest, service worker and a cached app shell (including `/debug`).
   After the first load the app opens with no signal. The last position and its accuracy are cached
   for offline starts. The service worker is registered by the app shell, so the Home screen alone
-  is enough to fill the cache.
+  is enough to fill the cache. Map tiles viewed on the 3D globe are kept in a second cache
+  (`sunline-tiles-v1`, up to 400 tiles) that survives app updates.
 - **Desktop testing** — with no orientation sensors, drag the sky to pan and tilt. A mouse or touch
   drag also nudges the view when a compass is active. In the Observatory a mouse drag turns the
   Earth, the wheel zooms and a double click focuses on a place.
@@ -189,14 +228,21 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
   those points, the terminator is the dot product of the surface normal with the Sun direction,
   and the star field is turned by −sidereal time. Sun and Moon distances on screen are not to
   scale (the labels and readouts give the real numbers).
+- **Globe** — `getGlobeSnapshot` in `lib/astro.ts` builds everything the globe draws from the same
+  engine: the subsolar and sublunar points from apparent right ascension and declination minus
+  Greenwich apparent sidereal time, 24 h ground tracks sampled every 12 minutes from −12 h to
+  +12 h, the night terminator as a closed polygon (latitude at each longitude from the subsolar
+  latitude and longitude, closed over the pole that is in night), great-circle distance and
+  initial bearing from the observer to each subpoint, and track arrows every 12 samples. Every
+  track is split at ±180° with an interpolated point on the antimeridian before it is drawn.
 - **Projection** — `projectToScreen` uses a pinhole model with heading, pitch and field of view.
-  A body behind the camera is never drawn in the view; the edge markers only mark its direction.
+  A body behind the camera is never drawn in the view; it gets an edge arrow only.
 - **Smoothing** — sensor jitter is reduced with a time-based circular low-pass filter
   (time constant 85 ms).
 
 ## Tests
 
-`npm test` runs 57 unit tests with Node's built-in test runner:
+`npm test` runs 71 unit tests with Node's built-in test runner:
 
 - `tests/geomag.test.ts` — WMM2025 declination against the official NOAA WMM2025 test values,
   sign checks for London, Sydney and New York, date clamping.
@@ -212,6 +258,11 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
   motion over days and years, UTC-offset handling, orbit samples (start point, closure, Mars and
   Mercury orbital tilts, Moon orbit radius), the readable and true display scales, and fact-file
   completeness.
+- `tests/globe.test.ts` — globe helpers: subsolar and sublunar points, 24 h ground tracks
+  (sample count, start and end at selected ±12 h, 12 min step), initial bearing and great-circle
+  distance, splitting a track at the antimeridian (no segment spans more than 180° of longitude),
+  the terminator polygon (night pole, latitude at a given longitude, ring closure), arrow samples,
+  and the `getGlobeSnapshot` output.
 - `tests/astro.test.ts` — azimuth conversion and compass directions, a north-facing view never
   showing a body at 180°, Sun and Moon positions (azimuth, geometric altitude, apparent altitude,
   parallax, illumination) against the USNO Celestial Navigation API at four date/place pairs
@@ -225,7 +276,8 @@ Reference values are written as constants in the tests with their source in the 
 
 - `app/page.tsx` — renders the app shell.
 - `app/layout.tsx` — fonts (Manrope, Cormorant Garamond), metadata, CSS layers
-  (`globals.css`, `extra.css`, `premium.css`, `observatory.css`, `camera.css`, `solar.css`).
+  (`globals.css`, `extra.css`, `premium.css`, `observatory.css`, `camera.css`, `solar.css`,
+  `transitions.css`, `globe.css`).
 - `app/premium.css` — the current design system for all screens; `app/observatory.css` styles the
   Observatory screen; `app/camera.css` styles the Stage 3 camera additions (sensor strip, hour
   rows, step and jump buttons, compass check and help sheets).
@@ -235,8 +287,9 @@ Reference values are written as constants in the tests with their source in the 
   atmosphere, stars, Sun/Moon/observer markers, camera controls, adaptive quality, disposal). It is
   loaded with `next/dynamic` only when the tab is opened.
 - `lib/observatory.ts` — subsolar and sublunar points, sidereal time (no three.js here).
-- `lib/sharedTime.ts` — one shared live/planning time state for Home, the Observatory and the
-  Solar System.
+- `lib/sharedTime.ts` — one shared live/planning time state and playing state for Home, the
+  Observatory, the Camera and the Solar System. `lib/sharedLocation.ts` — one shared observer
+  place; `lib/sharedFocus.ts` — the picked body shared across screens.
 - `scripts/fetch-textures.mjs` — downloads the Earth textures and the Solar System surface maps
   into `public/textures` at build time (Earth: NASA Blue Marble; planets, Moon and Saturn's rings:
   Solar System Scope, CC BY 4.0; Pluto: NASA/JHUAPL/SwRI New Horizons mosaic, public domain).
@@ -253,13 +306,18 @@ Reference values are written as constants in the tests with their source in the 
   accuracy notes, texture names and display parameters.
 - `lib/day.ts` — day timeline: rise/set events of the local day, golden and blue hour, solar noon.
 - `lib/astro.ts` — Sun/Moon positions with corrections, rise/set, trajectory sampling, smoothing,
-  projection, orientation → view, time and text helpers.
+  projection, orientation → view, time and text helpers, and the globe helpers (subpoints, ground
+  tracks, terminator, bearings, distances, antimeridian split, `getGlobeSnapshot`).
 - `lib/geomag.ts` — WMM2025 magnetic declination.
 - `lib/config.ts` — defaults, limits, storage keys, validation helpers.
 - `components/ArCanvas.tsx` — canvas draw loop, sensors, drag, heading reporting, path bands and
   path markers, compass sampling for the compass check.
 - `components/ArTracker.tsx` — camera tab state machine, start flow, time, location, settings,
-  sensor health strip, sheets.
+  sensor health strip, sheets, and the 3D Globe / AR Camera view switcher.
+- `components/GlobeView.tsx` — the MapLibre GL 3D globe (map style, GeoJSON layers, markers,
+  arrows, HUD, fly-to, offline fallback trigger); loaded with `next/dynamic` only when the Camera
+  tab opens. `components/FallbackGlobe.tsx` — the drawn dark-navy globe with graticule lines for
+  when map tiles cannot load. `app/globe.css` — globe, HUD, markers and view switcher styles.
 - `components/CompassCheck.tsx` — figure-of-eight compass check sheet.
 - `components/CameraHelp.tsx` — help sheet: calculated position vs phone alignment vs picture.
 - `lib/compass.ts` — compass check logic (travel, settle window, heading spread, grade).
@@ -285,7 +343,7 @@ Reference values are written as constants in the tests with their source in the 
    overlay already points at true north.
 2. Point at the Sun, or at the Moon when it is visible. The icon and its “SUN +xx.x°” tag should sit
    on the real body.
-3. If the icon sits a little off, slide the **fine correction** slider until it lines up, then
+3. If the icon sits a little to one side, slide the **fine correction** slider until it lines up, then
    leave it. It is a small left/right offset on top of true north, not a replacement for it.
 4. To check the numbers, tap **Verify numbers** in the Calibrate panel (or open `/debug`). It shows
    the corrected azimuth and altitude, raw SunCalc, parallax, refraction, declination and the next
@@ -294,7 +352,8 @@ Reference values are written as constants in the tests with their source in the 
 ## Privacy
 
 All data stays on the device. Coordinates (with altitude and accuracy), settings are stored in
-`localStorage`. The app makes no network calls for astronomy.
+`localStorage`. The app makes no network calls for astronomy. The 3D globe loads map tiles from
+Esri (services.arcgisonline.com); the tile requests carry no account or personal data.
 
 ## Deploy
 
