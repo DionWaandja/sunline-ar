@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ArCanvas, { type PathMarker, type SensorHealth, type SensorMode } from "./ArCanvas";
 import BottomDock from "./BottomDock";
@@ -46,7 +47,22 @@ import {
 } from "@/lib/config";
 import { getDayTimeline } from "@/lib/day";
 
+/* The 3D globe (MapLibre GL) loads only when this screen opens. */
+const GlobeView = dynamic(() => import("./GlobeView"), {
+  ssr: false,
+  loading: () => (
+    <div className="globe-stage" data-mode="loading">
+      <div className="globe-loading" role="status">
+        Loading the 3D globe…
+      </div>
+    </div>
+  ),
+});
+
 type Phase = "idle" | "starting" | "need-location" | "active";
+
+/** The Camera tab has two views that share one clock and one place: the 3D globe and the AR camera. */
+type CameraView = "globe" | "camera";
 
 /** What happened when the camera was requested. */
 type CameraState = "idle" | "live" | "denied" | "notfound" | "unsupported" | "error";
@@ -178,6 +194,7 @@ function requestOrientationPermission(): Promise<OrientationPermission> {
 export default function ArTracker() {
   /* ---------- Start / session state ---------- */
   const [phase, setPhase] = useState<Phase>("idle");
+  const [view, setView] = useState<CameraView>("globe");
   const [startNote, setStartNote] = useState("");
   /* The observer's place is shared with Home and the Observatory. */
   const { point: location, source: locationSource, accuracy: locationAccuracy } = useSharedLocation();
@@ -301,21 +318,22 @@ export default function ArTracker() {
   }, []);
 
   /* ---------- Live clock tick ---------- */
+  const trackerShown = view === "globe" || phase === "active";
   useEffect(() => {
-    if (!live || phase !== "active") return;
+    if (!live || !trackerShown) return;
     setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [live, phase]);
+  }, [live, trackerShown]);
 
   /* The screen is kept while another tab is open, so re-read the clock when it comes back. */
   useEffect(() => {
-    if (phase === "active" && live) setNowMs(Date.now());
-  }, [live, phase]);
+    if (trackerShown && live) setNowMs(Date.now());
+  }, [live, trackerShown]);
 
   /* ---------- Dock / top strip height measurement ---------- */
   useEffect(() => {
-    if (phase !== "active") return;
+    if (!trackerShown) return;
     const dock = dockRef.current;
     const top = topRef.current;
     if (!dock || !top) return;
@@ -332,18 +350,18 @@ export default function ArTracker() {
       observer.disconnect();
       window.removeEventListener("orientationchange", measure);
     };
-  }, [phase]);
+  }, [trackerShown, view]);
 
   /* ---------- One-time drag hint (desktop / no compass) ---------- */
   useEffect(() => {
-    if (phase !== "active" || sensorMode !== "drag") {
+    if (phase !== "active" || sensorMode !== "drag" || view !== "camera") {
       setHintVisible(false);
       return;
     }
     setHintVisible(true);
     const timer = window.setTimeout(() => setHintVisible(false), 6500);
     return () => window.clearTimeout(timer);
-  }, [phase, sensorMode]);
+  }, [phase, sensorMode, view]);
 
   /* ---------- Derived time ---------- */
   // Live mode follows the real clock to the second; planning mode uses the
@@ -540,6 +558,7 @@ export default function ArTracker() {
 
   /* ---------- Render ---------- */
   const isActive = phase === "active";
+  const showTracker = view === "globe" || isActive;
   const launchPhase = phase === "active" ? "idle" : phase;
   const displayedMinutes = minutesOfDay(selectedDate);
   const displayedDate = dayKey(selectedDate);
@@ -629,9 +648,12 @@ export default function ArTracker() {
   };
 
   return (
-    <main className="tracker" data-night={isActive && nightMode ? "true" : "false"}>
-      {isActive ? (
+    <main className="tracker" data-night={showTracker && nightMode ? "true" : "false"} data-view={view}>
+      {showTracker ? (
         <>
+          {view === "globe" ? (
+            <GlobeView selected={selectedDate} clockText={clockText} location={location} topInset={topHeight} bottomInset={dockHeight} />
+          ) : (
           <div className="stage">
             <video
               ref={videoRef}
@@ -662,6 +684,7 @@ export default function ArTracker() {
               onCompassSample={handleCompassSample}
             />
           </div>
+          )}
 
           <div className="top-strip" ref={topRef}>
             <div className="top-row">
@@ -694,7 +717,7 @@ export default function ArTracker() {
                   </svg>
                 </button>
                 <button type="button" className="help-btn" onClick={() => setHelpOpen(true)} aria-label="How this screen works" title="How this screen works">
-                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="9" />
                     <path d="M9.5 9.4a2.6 2.6 0 1 1 3.8 2.3c-.8.5-1.3 1.1-1.3 2.1" />
                     <circle cx="12" cy="17.1" r="0.9" fill="currentColor" stroke="none" />
@@ -702,6 +725,7 @@ export default function ArTracker() {
                 </button>
               </div>
             </div>
+            {view === "camera" ? (
             <div className="sensor-strip" role="status" aria-label="Sensor status" title={`Place ${location.latitude.toFixed(2)}°, ${location.longitude.toFixed(2)}° · altitude ${Math.round(observerElevation(location))} m`}>
               <span className={`sensor-chip is-${camTone}`}>
                 <em>Camera</em>
@@ -724,10 +748,11 @@ export default function ArTracker() {
                 <b>{formatDeclination(declination)}</b>
               </span>
             </div>
+            ) : null}
           </div>
 
-          {hintVisible ? (
-            <div className="gesture-hint" style={{ bottom: dockHeight + 14 }}>
+          {hintVisible && view === "camera" ? (
+            <div className="gesture-hint" style={{ bottom: dockHeight + 58 }}>
               Drag the sky to pan and tilt
             </div>
           ) : null}
@@ -791,6 +816,31 @@ export default function ArTracker() {
           onFallbackLocation={handleFallbackLocation}
         />
       )}
+
+      {/* Always available, also on the AR start screen, so the globe is one tap away. */}
+      <div
+        className={showTracker ? "view-switch" : "view-switch is-overlay"}
+        style={showTracker ? { bottom: dockHeight + 10 } : undefined}
+        role="group"
+        aria-label="View"
+      >
+        <button
+          type="button"
+          className={view === "globe" ? "view-switch-btn is-active" : "view-switch-btn"}
+          aria-pressed={view === "globe"}
+          onClick={() => setView("globe")}
+        >
+          3D Globe
+        </button>
+        <button
+          type="button"
+          className={view === "camera" ? "view-switch-btn is-active" : "view-switch-btn"}
+          aria-pressed={view === "camera"}
+          onClick={() => setView("camera")}
+        >
+          AR Camera
+        </button>
+      </div>
     </main>
   );
 }
