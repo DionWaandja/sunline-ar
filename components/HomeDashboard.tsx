@@ -547,7 +547,7 @@ export default function HomeDashboard({ onOpenCamera }: Props) {
                 <dt>Blue hour</dt>
                 <dd>
                   {timelineRange(timeline.blueMorning)}
-                  {timelineRange(timeline.blueEvening) ? ` · ${timelineRange(timeline.blueEvening)}` : ""}
+                  {timeline.blueEvening ? ` · ${timelineRange(timeline.blueEvening)}` : ""}
                 </dd>
               </div>
             </dl>
