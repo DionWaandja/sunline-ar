@@ -15,6 +15,7 @@ import {
   type MoonInfo,
   type RiseSet,
 } from "@/lib/astro";
+import { timelineRange, type DayTimeline, type TimeRange } from "@/lib/day";
 import {
   CALIBRATION_MAX,
   CALIBRATION_MIN,
@@ -54,6 +55,17 @@ type Props = {
   onScrub: (minutes: number) => void;
   onDateChange: (value: string) => void;
   onNow: () => void;
+
+  /** Rise, set, solar noon, and the golden and blue hour windows for the selected day. */
+  timeline: DayTimeline;
+  /** The next solar noon after the selected time (may be on a later day, or null). */
+  nextSolarNoon: Date | null;
+  /** Step the selected time by a number of minutes (negative = back). */
+  onStep: (deltaMinutes: number) => void;
+  /** Jump to an event instant (null = the event does not happen that day). */
+  onJump: (target: Date | null) => void;
+  /** Open the figure-of-eight compass check sheet. */
+  onOpenCompass: () => void;
 
   hfov: number;
   vfov: number;
@@ -111,6 +123,11 @@ export default function BottomDock({
   onScrub,
   onDateChange,
   onNow,
+  timeline,
+  nextSolarNoon,
+  onStep,
+  onJump,
+  onOpenCompass,
   hfov,
   vfov,
   onFov,
@@ -186,6 +203,28 @@ export default function BottomDock({
             ? "default location"
             : "saved coordinates";
 
+  /* ---------- Golden hour, blue hour, and the jump targets ---------- */
+  const rangeList = (ranges: Array<TimeRange | null>) => {
+    const parts = ranges.filter((range): range is TimeRange => range !== null).map((range) => timelineRange(range));
+    return parts.length > 0 ? parts.join(" · ") : "—";
+  };
+  const goldenText = rangeList([timeline.goldenMorning, timeline.goldenEvening]);
+  const blueText = rangeList([timeline.blueMorning, timeline.blueEvening]);
+  // All jumps go to the next time the event happens (today or a later day).
+  const jumpItems: Array<{ id: string; label: string; time: Date | null }> = [
+    { id: "sunrise", label: "Sunrise", time: sunEvents.rise },
+    { id: "noon", label: "Noon", time: nextSolarNoon },
+    { id: "sunset", label: "Sunset", time: sunEvents.set },
+    { id: "moonrise", label: "Moonrise", time: moonEvents.rise },
+    { id: "moonset", label: "Moonset", time: moonEvents.set },
+  ];
+  const stepItems: Array<{ minutes: number; text: string; label: string }> = [
+    { minutes: -60, text: "−1 h", label: "Step back 1 hour" },
+    { minutes: -15, text: "−15 m", label: "Step back 15 minutes" },
+    { minutes: 15, text: "+15 m", label: "Step forward 15 minutes" },
+    { minutes: 60, text: "+1 h", label: "Step forward 1 hour" },
+  ];
+
   return (
     <section ref={dockRef} className="dock" data-collapsed={collapsed ? "true" : "false"} aria-label="Sun and Moon controls">
       <div className="dock-inner">
@@ -258,36 +297,23 @@ export default function BottomDock({
                 </div>
               </div>
 
-              <div className="readout-events" aria-label="Next rise and set times from the selected time, in local time">
-                <span className="event" title="Next sunrise (local time)">
-                  <i className="arrow" aria-hidden="true">
-                    ↑
-                  </i>
-                  <em>Sunrise</em>
-                  <b>{formatEventTime(sunEvents.rise, selected)}</b>
+              <div className="hour-row" aria-label="Golden hour and blue hour for the selected day, local time">
+                <span className="hour-chip is-golden">
+                  <i aria-hidden="true" />
+                  <em>Golden hour</em>
+                  <b>{goldenText}</b>
                 </span>
-                <span className="event" title="Next sunset (local time)">
-                  <i className="arrow" aria-hidden="true">
-                    ↓
-                  </i>
-                  <em>Sunset</em>
-                  <b>{formatEventTime(sunEvents.set, selected)}</b>
-                </span>
-                <span className="event" title="Next moonrise (local time)">
-                  <i className="arrow" aria-hidden="true">
-                    ↑
-                  </i>
-                  <em>Moonrise</em>
-                  <b>{formatEventTime(moonEvents.rise, selected)}</b>
-                </span>
-                <span className="event" title="Next moonset (local time)">
-                  <i className="arrow" aria-hidden="true">
-                    ↓
-                  </i>
-                  <em>Moonset</em>
-                  <b>{formatEventTime(moonEvents.set, selected)}</b>
+                <span className="hour-chip is-blue">
+                  <i aria-hidden="true" />
+                  <em>Blue hour</em>
+                  <b>{blueText}</b>
                 </span>
               </div>
+
+              <p className="calc-line" role="note">
+                <span className="calc-mini">Calculated</span>
+                <span>Predicted, not detected by the camera</span>
+              </p>
 
               <div className="readout-meta">
                 <span
@@ -356,8 +382,50 @@ export default function BottomDock({
               </div>
             </div>
 
+            <div className="travel">
+              <div className="step-row" role="group" aria-label="Step the time">
+                <span className="row-label" aria-hidden="true">
+                  Step
+                </span>
+                {stepItems.map((item) => (
+                  <button key={item.minutes} type="button" className="chip-btn" onClick={() => onStep(item.minutes)} aria-label={item.label}>
+                    {item.text}
+                  </button>
+                ))}
+              </div>
+              <div className="jump-row" role="group" aria-label="Jump to an event">
+                <span className="row-label" aria-hidden="true">
+                  Jump
+                </span>
+                {jumpItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="chip-btn is-jump"
+                    onClick={() => onJump(item.time)}
+                    disabled={item.time === null}
+                    aria-label={`Jump to ${item.label}${item.time ? ` at ${formatEventTime(item.time, selected)}` : ", not on this day"}`}
+                  >
+                    {item.label}
+                    <b>{item.time ? formatEventTime(item.time, selected) : "—"}</b>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {panel === "calibrate" ? (
-              <div className="tune-panel" role="group" aria-label="Fine heading correction and location">
+              <div className="tune-panel" role="group" aria-label="Compass check, fine heading correction and location">
+                <button type="button" className="compass-check-btn" onClick={onOpenCompass}>
+                  <span>
+                    <b>Compass check</b>
+                    <em>Figure of eight · about 10 seconds</em>
+                  </span>
+                  <span aria-hidden="true">→</span>
+                </button>
+                <p className="panel-hint decl-line">
+                  Magnetic declination here: <b>{formatDeclination(declination)}</b>. True heading = compass heading + declination. The slider
+                  below is a fine correction on top of true north.
+                </p>
                 <div className="panel-head">
                   <span>Fine correction on top of true north</span>
                   <output className="panel-value">{formatSignedDegrees(calibration)}</output>
