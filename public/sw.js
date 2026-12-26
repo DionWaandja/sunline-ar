@@ -9,9 +9,15 @@
  *  - Navigations: network first, fall back to the cached page for that URL,
  *    then to the cached shell.
  *  - Static assets: cache first, then network (and remember new files).
+ *  - Map tiles (3D globe): separate cache that is kept across app versions,
+ *    so map areas that were viewed once stay available offline in a canyon.
  */
 
-const VERSION = "sunline-ar-v7";
+const VERSION = "sunline-ar-v8";
+/** Map tiles that were viewed once. Kept when the app version changes. */
+const TILE_CACHE = "sunline-tiles-v1";
+const MAX_TILES = 400;
+const TILE_HOSTS = ["services.arcgisonline.com"];
 const SHELL = "/";
 const PAGES = ["/", "/debug"];
 const CORE_ASSETS = [
@@ -75,7 +81,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION && key !== TILE_CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
@@ -89,6 +95,39 @@ function isStaticAsset(pathname) {
   );
 }
 
+function isMapTile(url) {
+  return TILE_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith("." + host));
+}
+
+async function trimTileCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_TILES) return;
+    // Drop the oldest entries first.
+    const remove = keys.slice(0, keys.length - MAX_TILES);
+    await Promise.all(remove.map((request) => cache.delete(request)));
+  } catch (error) {
+    /* trimming is best effort */
+  }
+}
+
+async function handleTile(request) {
+  const cache = await caches.open(TILE_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    if (response && (response.ok || response.type === "opaque")) {
+      cache.put(request, response.clone()).then(() => trimTileCache(cache)).catch(() => undefined);
+    }
+    return response;
+  } catch (error) {
+    // Offline and this tile was never viewed: let the map report the failure
+    // (the globe then falls back to the drawn graticule globe).
+    return new Response("", { status: 503, statusText: "Offline" });
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -99,6 +138,13 @@ self.addEventListener("fetch", (event) => {
   } catch (error) {
     return;
   }
+
+  // Map tiles from the tile server: a cache of its own, kept across app versions.
+  if (isMapTile(url)) {
+    event.respondWith(handleTile(request));
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
   // Navigations: network first, cached page for that URL when offline.
