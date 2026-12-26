@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+
 type Props = {
   open: boolean;
   onClose: () => void;
@@ -11,6 +13,19 @@ type Props = {
  * and what the camera picture is (and is not).
  */
 export default function CameraHelp({ open, onClose, onOpenCompass }: Props) {
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+
+  // Keyboard: focus the close button on open and close with Escape.
+  useEffect(() => {
+    if (!open) return;
+    closeRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -19,7 +34,7 @@ export default function CameraHelp({ open, onClose, onOpenCompass }: Props) {
       <div className="sheet sheet-wide">
         <div className="sheet-head">
           <h2 id="camera-help-title">How this screen works</h2>
-          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close help">
+          <button ref={closeRef} type="button" className="sheet-close" onClick={onClose} aria-label="Close help">
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
             </svg>

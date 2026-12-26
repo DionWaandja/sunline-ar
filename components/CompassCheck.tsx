@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { CompassCheckState } from "@/lib/compass";
 
 type Props = {
@@ -48,6 +49,19 @@ function FigureEight({ active }: { active: boolean }) {
  * The measured spread is a stability figure, not a guaranteed accuracy.
  */
 export default function CompassCheck({ open, hasCompass, absolute, sensorAccuracy, state, onClose, onRestart }: Props) {
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+
+  // Keyboard: focus the close button on open and close with Escape.
+  useEffect(() => {
+    if (!open) return;
+    closeRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const phase = state?.phase ?? "idle";
@@ -67,7 +81,7 @@ export default function CompassCheck({ open, hasCompass, absolute, sensorAccurac
       <div className="sheet">
         <div className="sheet-head">
           <h2 id="compass-title">Compass check</h2>
-          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close compass check">
+          <button ref={closeRef} type="button" className="sheet-close" onClick={onClose} aria-label="Close compass check">
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
             </svg>
