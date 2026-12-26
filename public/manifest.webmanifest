@@ -1,7 +1,7 @@
 {
   "name": "Sunline AR — Sun & Moon camera tracker",
   "short_name": "Sunline AR",
-  "description": "Real-time AR Sun and Moon camera tracker for outdoor and canyon photographers. Works offline.",
+  "description": "Real-time AR Sun and Moon camera tracker and 3D globe for outdoor and canyon photographers. Works offline.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
