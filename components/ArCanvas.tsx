@@ -6,6 +6,7 @@ import {
   RAD,
   TAU,
   alphaFromCompassHeading,
+  cardinal16,
   clamp,
   formatSignedDegrees,
   getScreenMarker,
@@ -24,13 +25,33 @@ import {
   type ScreenInsets,
   type TrajectorySample,
 } from "@/lib/astro";
+import { BLUE_HOUR_LOW, GOLDEN_HOUR_HIGH, GOLDEN_HOUR_LOW } from "@/lib/day";
 
 export type SensorMode = "pending" | "sensor" | "drag";
+
+/** What the phone compass reports about itself. */
+export type SensorHealth = {
+  /** True when absolute orientation events arrive (true north reference). */
+  absolute: boolean;
+  /** Accuracy reported by the phone in degrees, or null when it reports none. -1 = not calibrated. */
+  accuracy: number | null;
+};
+
+/** A named point on a sky path: sunrise, sunset, solar noon, moonrise, moonset. */
+export type PathMarker = {
+  id: string;
+  body: "sun" | "moon";
+  azimuth: number;
+  altitude: number;
+  label: string;
+};
 
 type Props = {
   sun: HorizontalPosition;
   moon: MoonInfo;
   samples: TrajectorySample[];
+  /** Named points drawn on the paths (rise, set, noon). */
+  markers: PathMarker[];
   night: boolean;
   hfov: number;
   vfov: number;
@@ -41,6 +62,12 @@ type Props = {
   onSensorModeChange: (mode: SensorMode) => void;
   /** Live compass numbers for the readout (null when there is no compass). */
   onHeading?: (reading: HeadingReading | null) => void;
+  /** Reports whether absolute orientation arrives and the accuracy the phone gives. */
+  onSensorHealth?: (health: SensorHealth) => void;
+  /** Compass samples for the figure-of-eight check (only sent while `sampling` is true). */
+  onCompassSample?: (magnetic: number, pitch: number, accuracy: number | null) => void;
+  /** True while the compass check sheet is open. */
+  sampling?: boolean;
 };
 
 /* ------------------------------------------------------------------ */
@@ -55,6 +82,10 @@ type Palette = {
   sunArcBelow: string;
   moonArcAbove: string;
   moonArcBelow: string;
+  /** Golden-hour band on the Sun path (Sun −4° … +6°). */
+  hourGolden: string;
+  /** Blue-hour band on the Sun path (Sun −6° … −4°). */
+  hourBlue: string;
   tagBg: string;
   tagText: string;
   discDark: string;
@@ -69,6 +100,8 @@ const DAY_PALETTE: Palette = {
   sunArcBelow: "rgba(255, 190, 88, 0.42)",
   moonArcAbove: "rgba(174, 200, 255, 0.92)",
   moonArcBelow: "rgba(174, 200, 255, 0.4)",
+  hourGolden: "rgba(255, 207, 122, 0.98)",
+  hourBlue: "rgba(120, 168, 255, 0.95)",
   tagBg: "rgba(5, 9, 15, 0.72)",
   tagText: "#f5f8fc",
   discDark: "rgba(7, 11, 18, 0.8)",
@@ -83,6 +116,8 @@ const NIGHT_PALETTE: Palette = {
   sunArcBelow: "rgba(255, 76, 62, 0.45)",
   moonArcAbove: "rgba(255, 124, 108, 0.92)",
   moonArcBelow: "rgba(255, 124, 108, 0.42)",
+  hourGolden: "rgba(255, 128, 96, 0.98)",
+  hourBlue: "rgba(214, 64, 52, 0.92)",
   tagBg: "rgba(22, 2, 2, 0.8)",
   tagText: "#ffd3cc",
   discDark: "rgba(20, 2, 2, 0.84)",
@@ -110,25 +145,38 @@ function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   ctx.closePath();
 }
 
-function drawTag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, accentRgb: string, pal: Palette) {
+function drawTag(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  accentRgb: string,
+  pal: Palette,
+  bounds?: { width: number; minY?: number; maxY?: number },
+) {
   ctx.save();
   ctx.font = `600 11px ${FONT_STACK}`;
   const textWidth = ctx.measureText(text).width;
   const boxW = Math.ceil(textWidth) + 28;
   const boxH = 21;
-  const x0 = x - boxW / 2;
-  const y0 = y - boxH / 2;
+  let cx = x;
+  if (bounds && bounds.width >= boxW + 12) cx = clamp(x, boxW / 2 + 6, bounds.width - boxW / 2 - 6);
+  let cy = y;
+  if (bounds?.minY !== undefined) cy = Math.max(bounds.minY, cy);
+  if (bounds?.maxY !== undefined) cy = Math.min(bounds.maxY, cy);
+  const x0 = cx - boxW / 2;
+  const y0 = cy - boxH / 2;
   roundedRect(ctx, x0, y0, boxW, boxH, 10.5);
   ctx.fillStyle = pal.tagBg;
   ctx.fill();
   ctx.fillStyle = `rgb(${accentRgb})`;
   ctx.beginPath();
-  ctx.arc(x0 + 10.5, y, 2.6, 0, TAU);
+  ctx.arc(x0 + 10.5, cy, 2.6, 0, TAU);
   ctx.fill();
   ctx.fillStyle = pal.tagText;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, x0 + 17, y + 0.5);
+  ctx.fillText(text, x0 + 17, cy + 0.5);
   ctx.restore();
 }
 
@@ -256,16 +304,23 @@ function drawEdgeArrow(
   ctx.restore();
 
   const back = 42;
-  const maxX = Math.max(76, viewportWidth - 76);
-  const lx = clamp(arrow.x - Math.cos(arrow.angle) * back, 76, maxX);
-  const ly = clamp(arrow.y - Math.sin(arrow.angle) * back, 16, Math.max(16, viewportHeight - 16));
-  drawTag(ctx, label, lx, ly, accentRgb, pal);
+  const lx = arrow.x - Math.cos(arrow.angle) * back;
+  const ly = arrow.y - Math.sin(arrow.angle) * back;
+  drawTag(ctx, label, lx, ly, accentRgb, pal, { width: viewportWidth, minY: 16, maxY: Math.max(16, viewportHeight - 16) });
 }
 
 /* ------------------------------------------------------------------ */
 /* Scene layers                                                        */
 /* ------------------------------------------------------------------ */
 
+type PathPoint = { x: number; y: number; above: boolean; az: number; alt: number };
+
+/**
+ * Draw one predicted path for the selected day.
+ * Solid above the horizon, dashed below it. On the Sun path the golden-hour
+ * band (Sun −4° … +6°) and the blue-hour band (Sun −6° … −4°) are drawn as
+ * thicker coloured sections, so the hour windows can be read from the path.
+ */
 function drawTrajectory(
   ctx: CanvasRenderingContext2D,
   samples: TrajectorySample[],
@@ -279,40 +334,84 @@ function drawTrajectory(
   ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
   ctx.shadowBlur = 4;
 
-  let previous: { x: number; y: number; above: boolean } | null = null;
+  const pointAt = (position: HorizontalPosition): PathPoint | null => {
+    const p = projectToScreen(position.azimuth, position.altitude, view);
+    const sane = p.inFront && Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) < 40000 && Math.abs(p.y) < 40000;
+    return sane ? { x: p.x, y: p.y, above: position.altitude >= 0, az: position.azimuth, alt: position.altitude } : null;
+  };
 
+  const styleFor = (alt: number, above: boolean): { color: string; width: number; dash: number[] } => {
+    if (body === "moon") {
+      return { color: above ? pal.moonArcAbove : pal.moonArcBelow, width: above ? 2.1 : 1.6, dash: above ? [] : [5, 7] };
+    }
+    if (alt >= GOLDEN_HOUR_HIGH) return { color: pal.sunArcAbove, width: 2.3, dash: above ? [] : [6, 6] };
+    if (alt >= GOLDEN_HOUR_LOW) return { color: pal.hourGolden, width: 4.4, dash: above ? [] : [8, 5] };
+    if (alt >= BLUE_HOUR_LOW) return { color: pal.hourBlue, width: 3.4, dash: above ? [] : [2, 4] };
+    return { color: pal.sunArcBelow, width: 1.5, dash: [5, 7] };
+  };
+
+  const stroke = (a: PathPoint, b: PathPoint, alt: number, above: boolean) => {
+    const s = styleFor(alt, above);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.setLineDash(s.dash);
+    ctx.lineWidth = s.width;
+    ctx.strokeStyle = s.color;
+    ctx.stroke();
+  };
+
+  /** Where a path crosses the horizon between two samples, so solid stops at 0°. */
+  const horizonPoint = (a: PathPoint, b: PathPoint): PathPoint | null => {
+    if (a.above === b.above) return null;
+    const t = (0 - a.alt) / (b.alt - a.alt);
+    if (!(t > 0 && t < 1)) return null;
+    const az = wrap360(a.az + wrap180(b.az - a.az) * t);
+    const p = projectToScreen(az, 0, view);
+    if (!p.inFront || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+    return { x: p.x, y: p.y, above: false, az, alt: 0 };
+  };
+
+  let previous: PathPoint | null = null;
   for (const sample of samples) {
     const position = body === "sun" ? sample.sun : sample.moon;
-    const point = projectToScreen(position.azimuth, position.altitude, view);
-    const sane =
-      point.inFront &&
-      Number.isFinite(point.x) &&
-      Number.isFinite(point.y) &&
-      Math.abs(point.x) < 40000 &&
-      Math.abs(point.y) < 40000;
-    const current = sane ? { x: point.x, y: point.y, above: position.altitude >= 0 } : null;
-
+    const current = pointAt(position);
     if (previous && current) {
-      const above = previous.above && current.above;
-      ctx.beginPath();
-      ctx.moveTo(previous.x, previous.y);
-      ctx.lineTo(current.x, current.y);
-      ctx.setLineDash(above ? [] : [5, 7]);
-      ctx.lineWidth = above ? 2.1 : 1.6;
-      ctx.strokeStyle =
-        body === "sun"
-          ? above
-            ? pal.sunArcAbove
-            : pal.sunArcBelow
-          : above
-            ? pal.moonArcAbove
-            : pal.moonArcBelow;
-      ctx.stroke();
+      const cross = horizonPoint(previous, current);
+      if (cross) {
+        stroke(previous, cross, previous.alt / 2, previous.above);
+        stroke(cross, current, current.alt / 2, current.above);
+      } else {
+        stroke(previous, current, (previous.alt + current.alt) / 2, previous.above && current.above);
+      }
     }
     previous = current;
   }
-
+  ctx.setLineDash([]);
   ctx.restore();
+}
+
+/** A small diamond with its name on a path: sunrise, sunset, solar noon, moonrise, moonset. */
+function drawPathMarker(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  label: string,
+  rgb: string,
+  pal: Palette,
+  width: number,
+  height: number,
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = pal.tagBg;
+  ctx.fillRect(-5.6, -5.6, 11.2, 11.2);
+  ctx.fillStyle = `rgb(${rgb})`;
+  ctx.fillRect(-3.8, -3.8, 7.6, 7.6);
+  ctx.restore();
+  const below = y + 26 < height - 14;
+  drawTag(ctx, label, x, below ? y + 26 : y - 26, rgb, pal, { width, minY: 14, maxY: height - 14 });
 }
 
 const CARDINAL_LABELS: Record<number, string> = { 0: "N", 90: "E", 180: "S", 270: "W" };
@@ -321,7 +420,7 @@ function drawHorizon(ctx: CanvasRenderingContext2D, view: CameraView, pal: Palet
   if (Math.abs(view.pitch) > 88) return;
 
   // With zero roll the horizon maps to a straight horizontal line.
-  const cy = view.height / 2;
+  const cy = view.centerY ?? view.height / 2;
   const y = cy + Math.tan(view.pitch * RAD) * (cy / Math.tan((view.vfov * RAD) / 2));
   if (y < -4 || y > view.height + 4) return;
 
@@ -390,14 +489,42 @@ function drawHorizon(ctx: CanvasRenderingContext2D, view: CameraView, pal: Palet
 const SENSOR_WAIT_MS = 1500;
 const SENSOR_SMOOTHING_MS = 85;
 
-export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibration, declination, insets, onSensorModeChange, onHeading }: Props) {
+export default function ArCanvas({
+  sun,
+  moon,
+  samples,
+  markers,
+  night,
+  hfov,
+  vfov,
+  calibration,
+  declination,
+  insets,
+  sampling,
+  onSensorModeChange,
+  onHeading,
+  onSensorHealth,
+  onCompassSample,
+}: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const latestRef = useRef({ sun, moon, samples, night, hfov, vfov, calibration, declination, insets });
+  const latestRef = useRef({ sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling });
   useEffect(() => {
-    latestRef.current = { sun, moon, samples, night, hfov, vfov, calibration, declination, insets };
-  }, [sun, moon, samples, night, hfov, vfov, calibration, declination, insets]);
+    latestRef.current = { sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling };
+  }, [sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling]);
+
+  // Compass health and figure-of-eight samples for the parent screen.
+  const healthCallbackRef = useRef<Props["onSensorHealth"]>(onSensorHealth);
+  useEffect(() => {
+    healthCallbackRef.current = onSensorHealth;
+  }, [onSensorHealth]);
+  const sampleCallbackRef = useRef<Props["onCompassSample"]>(onCompassSample);
+  useEffect(() => {
+    sampleCallbackRef.current = onCompassSample;
+  }, [onCompassSample]);
+  const accuracyRef = useRef<number | null>(null);
+  const sampleAtRef = useRef(0);
 
   const modeCallbackRef = useRef(onSensorModeChange);
   useEffect(() => {
@@ -499,11 +626,29 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
   useEffect(() => {
     let active = true;
     let gotAbsolute = false;
+    let absoluteSeen = false;
+    let accuracy: number | null = null;
+    let lastHealthKey = "";
+
+    const reportHealth = () => {
+      const key = `${absoluteSeen}|${accuracy}`;
+      if (key === lastHealthKey) return;
+      lastHealthKey = key;
+      healthCallbackRef.current?.({ absolute: absoluteSeen, accuracy });
+    };
 
     const handle = (event: DeviceOrientationEvent): boolean => {
       if (!active) return false;
       if (event.alpha == null || event.beta == null) return false;
       const gamma = typeof event.gamma === "number" ? event.gamma : 0;
+
+      // Some phones report how well their compass is calibrated (degrees, -1 = not yet).
+      const rawAccuracy = (event as DeviceOrientationEvent & { webkitCompassAccuracy?: number }).webkitCompassAccuracy;
+      if (typeof rawAccuracy === "number" && Number.isFinite(rawAccuracy) && rawAccuracy !== accuracy) {
+        accuracy = rawAccuracy;
+        accuracyRef.current = rawAccuracy;
+        reportHealth();
+      }
 
       // iOS Safari: `deviceorientation` carries `webkitCompassHeading` (degrees from magnetic north).
       // Android `deviceorientationabsolute` alpha is also referenced to magnetic north.
@@ -524,7 +669,13 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
 
     // Prefer `deviceorientationabsolute` (Android Chrome); fall back to `deviceorientation`.
     const onAbsolute = (event: Event) => {
-      if (handle(event as DeviceOrientationEvent)) gotAbsolute = true;
+      if (handle(event as DeviceOrientationEvent)) {
+        gotAbsolute = true;
+        if (!absoluteSeen) {
+          absoluteSeen = true;
+          reportHealth();
+        }
+      }
     };
     const onRelative = (event: Event) => {
       if (gotAbsolute) return;
@@ -539,6 +690,7 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
       if (!active) return;
       if (sensorRef.current.mode === "pending") {
         initManualView();
+        healthCallbackRef.current?.({ absolute: false, accuracy: null });
         reportMode("drag");
       }
     }, SENSOR_WAIT_MS);
@@ -636,6 +788,10 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
     // magnetic north in sensor mode. Add the declination in sensor mode so the
     // sky is drawn against true north, then add the fine calibration offset.
     const trueHeading = sensor.mode === "sensor" && sensor.hasTarget ? wrap360(baseHeading + props.declination) : wrap360(baseHeading);
+    // Put the optical centre in the middle of the sky area that is not covered
+    // by the top strip or the dock, so the horizon is visible when pitch is 0.
+    const skyTop = props.insets.top;
+    const skyBottom = Math.max(skyTop + 80, height - props.insets.bottom);
     const view: CameraView = {
       heading: wrap360(trueHeading + props.calibration),
       pitch: basePitch,
@@ -643,6 +799,7 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
       vfov: props.vfov,
       width,
       height,
+      centerY: clamp((skyTop + skyBottom) / 2, 60, Math.max(60, height - 60)),
     };
 
     // Numbers for the readout: magnetic heading, declination, true heading.
@@ -654,6 +811,14 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
         trueHeading: wrap360(magnetic + props.declination),
         pitch: sensor.pitch,
       });
+      // While the compass check is open, send about 12 samples per second.
+      if (props.sampling) {
+        const now = performance.now();
+        if (now - sampleAtRef.current >= 80) {
+          sampleAtRef.current = now;
+          sampleCallbackRef.current?.(magnetic, sensor.pitch, accuracyRef.current);
+        }
+      }
     } else {
       reportHeading(null);
     }
@@ -663,10 +828,21 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
     drawTrajectory(ctx, props.samples, "moon", view, pal);
     drawHorizon(ctx, view, pal);
 
+    // Named points on the paths: sunrise, sunset, solar noon, moonrise, moonset.
+    for (const marker of props.markers) {
+      const p = projectToScreen(marker.azimuth, marker.altitude, view);
+      if (!p.inFront || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+      if (p.x < -8 || p.x > width + 8 || p.y < -8 || p.y > height + 8) continue;
+      drawPathMarker(ctx, p.x, p.y, marker.label, marker.body === "sun" ? pal.sunRgb : pal.moonRgb, pal, width, height);
+    }
+
     const sunMarker = getScreenMarker(props.sun.azimuth, props.sun.altitude, view, props.insets, 30);
     const moonMarker = getScreenMarker(props.moon.azimuth, props.moon.altitude, view, props.insets, 30);
 
-    const moonText = `MOON ${Math.round(props.moon.illumination * 100)}% ${formatSignedDegrees(props.moon.altitude)}`;
+    // Every on-screen tag ends with "calculated": positions come from the engine, not from the picture.
+    const sunText = `SUN ${Math.round(wrap360(props.sun.azimuth))}° ${cardinal16(props.sun.azimuth)} · ${formatSignedDegrees(props.sun.altitude)} · calculated`;
+    const moonIllum = Math.round(props.moon.illumination * 100);
+    const moonText = `MOON ${moonIllum}% · ${Math.round(wrap360(props.moon.azimuth))}° ${cardinal16(props.moon.azimuth)} · ${formatSignedDegrees(props.moon.altitude)} · calculated`;
 
     // Sun marker.
     const sunPoint = sunMarker.point;
@@ -674,40 +850,26 @@ export default function ArCanvas({ sun, moon, samples, night, hfov, vfov, calibr
       const x = clamp(sunPoint.x, 26, Math.max(26, width - 26));
       const y = clamp(sunPoint.y, 28, Math.max(28, height - 28));
       drawSunIcon(ctx, x, y, pal);
-      const tagY = y + 44 > height - 12 ? y - 42 : y + 44;
-      drawTag(
-        ctx,
-        `SUN ${formatSignedDegrees(props.sun.altitude)}`,
-        clamp(x, 64, Math.max(64, width - 64)),
-        clamp(tagY, 16, Math.max(16, height - 14)),
-        pal.sunRgb,
-        pal,
-      );
+      const tagY = y + 46 > height - 14 ? y - 44 : y + 46;
+      drawTag(ctx, sunText, x, tagY, pal.sunRgb, pal, { width, minY: 16, maxY: Math.max(16, height - 14) });
     }
 
-    // Moon marker.
+    // Moon marker with its real phase shape.
     const moonPoint = moonMarker.point;
     if (moonPoint.inFront && moonPoint.x > -16 && moonPoint.x < width + 16 && moonPoint.y > -16 && moonPoint.y < height + 16) {
       const x = clamp(moonPoint.x, 26, Math.max(26, width - 26));
       const y = clamp(moonPoint.y, 28, Math.max(28, height - 28));
       drawMoonIcon(ctx, x, y, 12.5, props.moon, pal);
-      const tagY = y + 44 > height - 12 ? y - 42 : y + 44;
-      drawTag(
-        ctx,
-        moonText,
-        clamp(x, 80, Math.max(80, width - 80)),
-        clamp(tagY, 16, Math.max(16, height - 14)),
-        pal.moonRgb,
-        pal,
-      );
+      const tagY = y + 46 > height - 14 ? y - 44 : y + 46;
+      drawTag(ctx, moonText, x, tagY, pal.moonRgb, pal, { width, minY: 16, maxY: Math.max(16, height - 14) });
     }
 
     // Edge arrows for targets outside the safe view.
     if (sunMarker.arrow) {
-      drawEdgeArrow(ctx, sunMarker.arrow, width, height, pal.sunRgb, "SUN", pal);
+      drawEdgeArrow(ctx, sunMarker.arrow, width, height, pal.sunRgb, `SUN ${formatSignedDegrees(props.sun.altitude)} · calculated`, pal);
     }
     if (moonMarker.arrow) {
-      drawEdgeArrow(ctx, moonMarker.arrow, width, height, pal.moonRgb, moonText, pal);
+      drawEdgeArrow(ctx, moonMarker.arrow, width, height, pal.moonRgb, `MOON ${moonIllum}% · calculated`, pal);
     }
   };
 
