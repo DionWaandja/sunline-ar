@@ -120,6 +120,10 @@ export default function SunlineApp() {
 
   return (
     <div className="app" data-tab={tab} data-transition={leaving ? "true" : "false"}>
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
+      <h1 className="sr-only">Sunline — Sun and Moon almanac</h1>
       {TABS.map((item) => {
         if (!visited.includes(item.id)) return null;
         const current = item.id === tab;
@@ -133,6 +137,10 @@ export default function SunlineApp() {
         return (
           <div
             key={item.id}
+            id={current ? "main-content" : undefined}
+            tabIndex={current ? -1 : undefined}
+            role={item.id === "camera" ? undefined : "main"}
+            aria-label={item.id === "home" ? "Sunline home" : item.id === "observatory" ? "Observatory" : "Solar System"}
             className={className}
             data-screen={item.id}
             aria-hidden={!current}

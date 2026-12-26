@@ -6,6 +6,10 @@
  *    their icons and manifest, plus every hashed /_next/static asset that those
  *    pages reference. That makes the first offline launch work even though
  *    nobody reloaded while online.
+ *  - Also cache every build chunk listed in /sw-precache.json (written after
+ *    the build). That makes the first offline visit to the Observatory, Camera
+ *    globe and Solar System tabs work too, because those tabs load their code
+ *    on demand.
  *  - Navigations: network first, fall back to the cached page for that URL,
  *    then to the cached shell.
  *  - Static assets: cache first, then network (and remember new files).
@@ -13,7 +17,7 @@
  *    so map areas that were viewed once stay available offline in a canyon.
  */
 
-const VERSION = "sunline-ar-v9";
+const VERSION = "sunline-ar-v10";
 /** Map tiles that were viewed once. Kept when the app version changes. */
 const TILE_CACHE = "sunline-tiles-v1";
 const MAX_TILES = 400;
@@ -61,12 +65,37 @@ async function precachePage(cache, url) {
   await Promise.all(Array.from(assets).map((asset) => fetchAndCache(cache, asset)));
 }
 
+/**
+ * Cache the per-tab code chunks listed in /sw-precache.json (written after the
+ * build by scripts/write-sw-precache.mjs). Without them a first offline visit
+ * to the Observatory, Camera globe or Solar System tab fails, because those
+ * tabs load their code on demand.
+ */
+async function precacheBuildAssets(cache) {
+  try {
+    const manifestUrl = "/sw-precache.json";
+    const response = await fetch(manifestUrl, { cache: "reload" });
+    if (!response || !response.ok) return;
+    await cache.put(manifestUrl, response.clone());
+    const list = await response.json();
+    if (!Array.isArray(list)) return;
+    const urls = list.filter((url) => typeof url === "string" && url.startsWith("/_next/static/"));
+    // Six at a time, so the page keeps its share of the network while installing.
+    for (let i = 0; i < urls.length; i += 6) {
+      await Promise.all(urls.slice(i, i + 6).map((url) => fetchAndCache(cache, url)));
+    }
+  } catch (error) {
+    /* the app still works online if this list cannot be read */
+  }
+}
+
 async function precache() {
   const cache = await caches.open(VERSION);
   await Promise.all(CORE_ASSETS.map((url) => fetchAndCache(cache, url)));
   for (const page of PAGES) {
     await precachePage(cache, page);
   }
+  await precacheBuildAssets(cache);
 }
 
 self.addEventListener("install", (event) => {
