@@ -23,8 +23,21 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
 - **Startup animation** — on every cold start a galaxy of light points and dust drifts inward and
   forms the SUNLINE mark with a gold ring and flare (about 2.7 s, canvas). It cannot be skipped:
   taps are ignored. With reduced motion a shorter, calmer version plays (about 1.4 s).
-- **Navigation** — four tabs: **Home**, **Observatory**, **Camera**, **Solar System**. Home and
-  Camera work today. Observatory and Solar System say plainly that they are coming next.
+- **Observatory (Stage 2)** — an interactive 3D Earth (three.js) for the selected instant and
+  place. Real NASA Blue Marble day map, city lights on the night side, a cloud layer that drifts a
+  little faster than the ground, a thin blue atmospheric rim, and a star field that turns with
+  sidereal time. The day/night terminator comes from the real subsolar point. The observer has a pin
+  and a label. Drag to turn, pinch or scroll to zoom from the surface out into space (Sun and Moon
+  markers, with a line that shows the direction of sunlight), twist with two fingers, double-tap a
+  place to focus, plus **My location** and **Reset view** buttons. Zooming far out shows the Earth
+  as a small sphere in the star field. A first-time hint fades after a few seconds or on the first
+  touch. The time slider here and the Home timeline share one time state (`lib/sharedTime.ts`), so
+  a time chosen on one screen is the time the other screen shows. A **Low quality** switch drops
+  the clouds and pixel ratio, and the scene lowers its own detail (clouds → resolution → stars) if
+  the frame rate stays low. The scene says plainly that it is a calculated view from real
+  ephemerides, not a photograph. three.js loads only when the tab is opened.
+- **Navigation** — four tabs: **Home**, **Observatory**, **Camera**, **Solar System**. Home,
+  Observatory and Camera work today. Solar System says plainly that it is coming next.
 - **Design** — deep midnight black, navy and charcoal surfaces, solar gold and lunar silver
   accents, amber only for live status. Manrope for UI text and Cormorant Garamond for display
   numerals, self-hosted by Next.js (offline safe).
@@ -56,14 +69,20 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
   for offline starts. The service worker is registered by the app shell, so the Home screen alone
   is enough to fill the cache.
 - **Desktop testing** — with no orientation sensors, drag the sky to pan and tilt. A mouse or touch
-  drag also nudges the view when a compass is active.
+  drag also nudges the view when a compass is active. In the Observatory a mouse drag turns the
+  Earth, the wheel zooms and a double click focuses on a place.
+- **Earth textures** — the Observatory downloads its three textures (day map, night lights, clouds)
+  from the NASA Visible Earth imagery distributed with the three.js examples (public domain) into
+  `public/textures/` at build time (`scripts/fetch-textures.mjs`, run by `prebuild`). Nothing is
+  hotlinked at runtime; the service worker caches `/textures/` after the first visit.
 
 ## Run locally
 
 ```bash
 npm install
+npm run textures   # download the Earth textures into public/textures (also runs before build)
 npm run dev        # http://localhost:3000
-npm run build      # production build
+npm run build      # production build (downloads missing textures first)
 npm run start      # serve the production build
 npm run typecheck  # tsc --noEmit
 npm test           # unit tests (node --test, TZ=UTC)
@@ -93,12 +112,19 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
   `Date`; live mode uses `new Date(now)` each second. Every calculation (icons, arcs, rise/set,
   verification page) uses that instant.
 - **Day timeline** — for the local calendar day, sunrise/sunset and moonrise/moonset are the next
-  events after local midnight that fall inside the day; solar noon is the Sun's upper transit from
+  events after local midnight that fall inside the day; solar noon is the Sun’s upper transit from
   `astronomy-engine`; golden hour is Sun apparent altitude −4°…+6°, blue hour −6°…−4°, with
   crossings found by a 10-minute scan and bisection (`lib/day.ts`).
 - **Rise & set** — searched with the same ephemeris as the icons: the standard horizon test (upper
   limb at the apparent horizon, 34′ refraction and the body radius included, horizon dip for a high
   observer).
+- **Observatory directions** — `getSubsolarPoint` / `getSublunarPoint` (lib/observatory.ts) take
+  the geocentric of-date vector from `astronomy-engine` (light time and aberration included) and
+  turn it into a latitude and a longitude: longitude = right ascension − Greenwich apparent
+  sidereal time. The 3D Earth is drawn in an Earth-fixed frame: the Sun and Moon markers sit at
+  those points, the terminator is the dot product of the surface normal with the Sun direction,
+  and the star field is turned by −sidereal time. Sun and Moon distances on screen are not to
+  scale (the labels and readouts give the real numbers).
 - **Projection** — `projectToScreen` uses a pinhole model with heading, pitch and field of view.
   A body behind the camera is never drawn in the view; it gets an edge arrow only.
 - **Smoothing** — sensor jitter is reduced with a time-based circular low-pass filter
@@ -106,10 +132,13 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
 
 ## Tests
 
-`npm test` runs 32 unit tests with Node's built-in test runner:
+`npm test` runs 37 unit tests with Node's built-in test runner:
 
 - `tests/geomag.test.ts` — WMM2025 declination against the official NOAA WMM2025 test values,
   sign checks for London, Sydney and New York, date clamping.
+- `tests/observatory.test.ts` — subsolar and sublunar points: the Sun overhead on the equator at
+  the March equinox, ±23.44° at the solstices, Greenwich noon longitudes for the equation of time,
+  the antimeridian at midnight, Moon distance limits, and sidereal time advancing 15.04° per hour.
 - `tests/astro.test.ts` — azimuth conversion and compass directions, a north-facing view never
   showing a body at 180°, Sun and Moon positions (azimuth, geometric altitude, apparent altitude,
   parallax, illumination) against the USNO Celestial Navigation API at four date/place pairs
@@ -123,13 +152,22 @@ Reference values are written as constants in the tests with their source in the 
 
 - `app/page.tsx` — renders the app shell.
 - `app/layout.tsx` — fonts (Manrope, Cormorant Garamond), metadata, CSS layers
-  (`globals.css`, `extra.css`, `premium.css`).
-- `app/premium.css` — the current design system for all screens.
+  (`globals.css`, `extra.css`, `premium.css`, `observatory.css`).
+- `app/premium.css` — the current design system for all screens; `app/observatory.css` styles the
+  Observatory screen.
 - `components/SunlineApp.tsx` — four-tab shell, startup gate, service worker registration.
+- `components/Observatory.tsx` — Observatory screen (time panel, controls, loading and error
+  states). `components/observatory/EarthScene.tsx` — the three.js scene (Earth shaders, clouds,
+  atmosphere, stars, Sun/Moon/observer markers, camera controls, adaptive quality, disposal). It is
+  loaded with `next/dynamic` only when the tab is opened.
+- `lib/observatory.ts` — subsolar and sublunar points, sidereal time (no three.js here).
+- `lib/sharedTime.ts` — one shared live/planning time state for Home and the Observatory.
+- `scripts/fetch-textures.mjs` — downloads the public-domain Earth textures into `public/textures`.
+- `public/textures/` — generated at build time (not in the repository).
 - `components/SplashIntro.tsx` — galaxy startup animation.
 - `components/HomeDashboard.tsx` — Home screen; `SkyBackdrop.tsx` (sky canvas),
   `DayTimeline.tsx` (draggable day timeline), `MoonGlyph.tsx` (moon phase icon).
-- `components/ComingSoon.tsx` — honest placeholder screens for Observatory and Solar System.
+- `components/ComingSoon.tsx` — honest placeholder screen for Solar System.
 - `lib/day.ts` — day timeline: rise/set events of the local day, golden and blue hour, solar noon.
 - `lib/astro.ts` — Sun/Moon positions with corrections, rise/set, trajectory sampling, smoothing,
   projection, orientation → view, time and text helpers.
