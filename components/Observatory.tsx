@@ -2,9 +2,11 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatClock, formatSignedDegrees, getSunDetails, minutesOfDay, observerElevation, type GeoPoint } from "@/lib/astro";
-import { DEFAULT_LOCATION, STORAGE_KEYS, TIME_MAX, TIME_MIN, isGeoPoint, type LocationSource } from "@/lib/config";
+import { formatClock, formatSignedDegrees, getSunDetails, minutesOfDay, type GeoPoint } from "@/lib/astro";
+import { TIME_MAX, TIME_MIN } from "@/lib/config";
 import { getSiderealDegrees, getSublunarPoint, getSubsolarPoint } from "@/lib/observatory";
+import { pickSharedBody, useSharedFocus } from "@/lib/sharedFocus";
+import { useSharedLocation } from "@/lib/sharedLocation";
 import { nowSharedTime, resolveSelectedDate, scrubSharedTime, useSharedTime } from "@/lib/sharedTime";
 import type { SceneStatus, ViewAction } from "./observatory/EarthScene";
 
@@ -15,35 +17,10 @@ const LONG_DATE = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "num
 const LOW_QUALITY_KEY = "sunline.observatory.lowQuality.v1";
 const HINT_KEY = "sunline.observatory.hint.v1";
 
-type LocationState = { point: GeoPoint; source: LocationSource; accuracy: number | null };
-
-const SOURCE_LABEL: Record<LocationSource, string> = { gps: "GPS", cached: "Saved", manual: "Manual", default: "Default" };
-
 function coordinateLabel(point: GeoPoint): string {
   const lat = `${Math.abs(point.latitude).toFixed(2)}°${point.latitude >= 0 ? "N" : "S"}`;
   const lon = `${Math.abs(point.longitude).toFixed(2)}°${point.longitude >= 0 ? "E" : "W"}`;
   return `${lat}, ${lon}`;
-}
-
-function isLocationSource(value: unknown): value is LocationSource {
-  return value === "gps" || value === "cached" || value === "manual" || value === "default";
-}
-
-function readStoredLocation(): LocationState | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.location);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isGeoPoint(parsed)) return null;
-    const record = parsed as Record<string, unknown>;
-    const accuracy =
-      typeof record.accuracy === "number" && Number.isFinite(record.accuracy) && record.accuracy > 0 ? record.accuracy : null;
-    const point: GeoPoint = { latitude: parsed.latitude, longitude: parsed.longitude, elevation: observerElevation(parsed) };
-    const source: LocationSource = isLocationSource(record.source) ? record.source : accuracy !== null ? "gps" : "manual";
-    return { point, source, accuracy };
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -57,7 +34,12 @@ export default function Observatory() {
   const sharedTime = useSharedTime();
   const live = sharedTime.live;
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [locationState, setLocationState] = useState<LocationState>({ point: DEFAULT_LOCATION, source: "default", accuracy: null });
+  /* The observer's place is shared with Home and the Camera. */
+  const locationState = useSharedLocation();
+  /* The picked body is shared with the Camera, Home and the Solar System. */
+  const focus = useSharedFocus();
+  const pickedSun = focus.body === "sun";
+  const pickedMoon = focus.body === "moon";
   const [status, setStatus] = useState<SceneStatus>({ phase: "loading" });
   const [lowQuality, setLowQuality] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -75,8 +57,6 @@ export default function Observatory() {
 
   /* ---------- Saved place, saved preferences, first-time hint ---------- */
   useEffect(() => {
-    const stored = readStoredLocation();
-    if (stored) setLocationState(stored);
     try {
       setLowQuality(window.localStorage.getItem(LOW_QUALITY_KEY) === "1");
       setShowHint(window.localStorage.getItem(HINT_KEY) !== "1");
@@ -254,14 +234,26 @@ export default function Observatory() {
             Your place <b>{coordinateLabel(locationState.point)}</b> · Sun {formatSignedDegrees(sunAtPlace.altitude)}{" "}
             <span>{dayAtPlace ? "day" : "night"}</span>
           </span>
-          <span className="obs-fact">
+          <button
+            type="button"
+            className={pickedSun ? "obs-fact obs-fact-pick is-picked" : "obs-fact obs-fact-pick"}
+            aria-pressed={pickedSun}
+            title="Pick the Sun. The Camera tab turns to it, and the Solar System selects it."
+            onClick={() => pickSharedBody("sun")}
+          >
             <i className="obs-fact-dot is-gold" aria-hidden="true" />
             Sun overhead <b>{coordinateLabel({ latitude: sun.latitude, longitude: sun.longitude })}</b>
-          </span>
-          <span className="obs-fact">
+          </button>
+          <button
+            type="button"
+            className={pickedMoon ? "obs-fact obs-fact-pick is-picked" : "obs-fact obs-fact-pick"}
+            aria-pressed={pickedMoon}
+            title="Pick the Moon. The Camera tab turns to it, and the Solar System selects it."
+            onClick={() => pickSharedBody("moon")}
+          >
             <i className="obs-fact-dot is-silver" aria-hidden="true" />
             Moon overhead <b>{coordinateLabel({ latitude: moon.latitude, longitude: moon.longitude })}</b>
-          </span>
+          </button>
         </div>
 
         <div className="obs-scrub">

@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ArTracker from "./ArTracker";
 import HomeDashboard from "./HomeDashboard";
 import Observatory from "./Observatory";
@@ -18,6 +18,9 @@ const SolarSystem = dynamic(() => import("./SolarSystem"), {
 });
 
 type Tab = "home" | "observatory" | "camera" | "solar";
+
+/** Length of the cross-fade between two screens, in milliseconds (must match the CSS). */
+const TRANSITION_MS = 380;
 
 /** The opening animation plays once per cold start (page load). */
 let introPlayed = false;
@@ -67,8 +70,36 @@ function TabIcon({ id }: { id: Tab }) {
 
 export default function SunlineApp() {
   const [tab, setTab] = useState<Tab>("home");
+  /* The screen that is on its way out. It stays on the page under the new one until the fade ends. */
+  const [leaving, setLeaving] = useState<Tab | null>(null);
+  /* A screen is created (and its 3D code loaded) on its first visit, then kept so its state stays. */
+  const [visited, setVisited] = useState<ReadonlyArray<Tab>>(["home"]);
   const [introDone, setIntroDone] = useState(() => introPlayed);
   const showIntro = !introDone;
+  const tabRef = useRef<Tab>("home");
+  const timerRef = useRef<number | null>(null);
+
+  /* ---------- Switch screens with a cross-fade ---------- */
+  const goTo = useCallback((next: Tab) => {
+    if (next === tabRef.current) return;
+    const previous = tabRef.current;
+    tabRef.current = next;
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    setTab(next);
+    setLeaving(previous);
+    setVisited((list) => (list.includes(next) ? list : [...list, next]));
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setLeaving(null);
+    }, TRANSITION_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
 
   /* ---------- Service worker (production only): offline app shell ---------- */
   useEffect(() => {
@@ -88,13 +119,32 @@ export default function SunlineApp() {
   }, []);
 
   return (
-    <div className="app" data-tab={tab}>
-      <div className="app-view" key={tab} inert={showIntro}>
-        {tab === "home" ? <HomeDashboard onOpenCamera={() => setTab("camera")} /> : null}
-        {tab === "camera" ? <ArTracker /> : null}
-        {tab === "observatory" ? <Observatory /> : null}
-        {tab === "solar" ? <SolarSystem /> : null}
-      </div>
+    <div className="app" data-tab={tab} data-transition={leaving ? "true" : "false"}>
+      {TABS.map((item) => {
+        if (!visited.includes(item.id)) return null;
+        const current = item.id === tab;
+        const isLeaving = item.id === leaving;
+        const className =
+          "app-view" +
+          (current ? " is-current" : "") +
+          (current && leaving ? " is-entering" : "") +
+          (isLeaving ? " is-leaving" : "") +
+          (!current && !isLeaving ? " is-hidden" : "");
+        return (
+          <div
+            key={item.id}
+            className={className}
+            data-screen={item.id}
+            aria-hidden={!current}
+            inert={showIntro || !current}
+          >
+            {item.id === "home" ? <HomeDashboard onOpenCamera={() => goTo("camera")} /> : null}
+            {item.id === "camera" ? <ArTracker /> : null}
+            {item.id === "observatory" ? <Observatory /> : null}
+            {item.id === "solar" ? <SolarSystem /> : null}
+          </div>
+        );
+      })}
 
       <nav className="tabbar" aria-label="Main" inert={showIntro}>
         {TABS.map((item) => {
@@ -105,7 +155,7 @@ export default function SunlineApp() {
               type="button"
               className={active ? "tab-item is-active" : "tab-item"}
               aria-current={active ? "page" : undefined}
-              onClick={() => setTab(item.id)}
+              onClick={() => goTo(item.id)}
             >
               <TabIcon id={item.id} />
               <span>{item.label}</span>
