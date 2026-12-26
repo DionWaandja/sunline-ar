@@ -1,11 +1,21 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import ArTracker from "./ArTracker";
-import ComingSoon from "./ComingSoon";
 import HomeDashboard from "./HomeDashboard";
 import Observatory from "./Observatory";
 import SplashIntro from "./SplashIntro";
+
+/* The Solar System screen (and its 3D scene) loads only when that tab opens. */
+const SolarSystem = dynamic(() => import("./SolarSystem"), {
+  ssr: false,
+  loading: () => (
+    <div className="solar-boot" role="status">
+      Loading the Solar System…
+    </div>
+  ),
+});
 
 type Tab = "home" | "observatory" | "camera" | "solar";
 
@@ -83,7 +93,7 @@ export default function SunlineApp() {
         {tab === "home" ? <HomeDashboard onOpenCamera={() => setTab("camera")} /> : null}
         {tab === "camera" ? <ArTracker /> : null}
         {tab === "observatory" ? <Observatory /> : null}
-        {tab === "solar" ? <ComingSoon kind="solar" onHome={() => setTab("home")} /> : null}
+        {tab === "solar" ? <SolarSystem /> : null}
       </div>
 
       <nav className="tabbar" aria-label="Main" inert={showIntro}>

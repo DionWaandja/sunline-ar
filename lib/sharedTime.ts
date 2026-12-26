@@ -98,6 +98,14 @@ export function scrubSharedTime(minutes: number, from: Date): void {
   emit();
 }
 
+/** Set an exact instant (a Date in UTC instant terms): stops following the clock and stores its local day and minute. */
+export function setSharedTimeInstant(instant: Date): void {
+  if (!Number.isFinite(instant.getTime())) return;
+  state = { live: false, dayKey: dayKey(instant), minutes: clampMinutes(minutesOfDay(instant)) };
+  persist();
+  emit();
+}
+
 /** Return to live time (now). */
 export function nowSharedTime(): void {
   const now = new Date();
