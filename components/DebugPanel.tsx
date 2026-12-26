@@ -39,6 +39,7 @@ import {
   isValidElevation,
 } from "@/lib/config";
 import { WMM_MODEL_NAME } from "@/lib/geomag";
+import { ACCURACY_CATEGORIES, computeAccuracy, formatAccuracyNumber } from "@/lib/accuracy";
 
 const FIXED_FOV = 60;
 const PREVIEW_WIDTH = 390;
@@ -118,6 +119,10 @@ export default function DebugPanel() {
       instant: instantFromLocalDay(day, minutes),
     };
   }, [latText, lonText, altText, dateStr, timeText]);
+
+  /* Engine accuracy against the published references (same numbers as tests/accuracy.test.ts and docs/ACCURACY.md). */
+  const accuracy = useMemo(() => computeAccuracy(), []);
+  const accuracyFailed = accuracy.filter((row) => !row.passed).length;
 
   const results = useMemo(() => {
     const { location, instant } = parsed;
@@ -419,6 +424,54 @@ export default function DebugPanel() {
               <p className="debug-note">
                 Azimuth is clockwise from true north: 0° = N, 90° = E, 180° = S, 270° = W. A body at 180° is behind a view that
                 faces north (0°), so the overlay shows only an edge arrow, never a marker in the middle of the screen.
+              </p>
+            </section>
+
+            <section className="debug-card" aria-label="Engine accuracy">
+              <h2>Engine accuracy (tolerance report)</h2>
+              <p className="debug-note" id="debug-accuracy-summary">
+                {accuracy.length - accuracyFailed} of {accuracy.length} checks pass. Each check compares the one central engine with an
+                independent published reference: USNO almanac values, NASA/JPL Horizons (DE441) and the official NOAA/NCEI WMM2025 test
+                values. The table shows the worst error over all test cases and the pass limit (tolerance). The full report, with the
+                sources, queries and known limits, is in docs/ACCURACY.md.
+              </p>
+              <table className="debug-accuracy">
+                <thead>
+                  <tr>
+                    <th scope="col">Quantity</th>
+                    <th scope="col">Worst error</th>
+                    <th scope="col">Tolerance</th>
+                    <th scope="col">Result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ACCURACY_CATEGORIES.map((category) => {
+                    const group = accuracy.filter((row) => row.category === category.id);
+                    if (group.length === 0) return null;
+                    return [
+                      <tr key={category.id} className="debug-accuracy-group">
+                        <th scope="colgroup" colSpan={4}>
+                          {category.label}
+                        </th>
+                      </tr>,
+                      ...group.map((row) => (
+                        <tr key={row.id} title={`${row.caseLabel} — ${row.reference}${row.referenceUrl ? ` (${row.referenceUrl})` : ""}`}>
+                          <td>{row.quantity}</td>
+                          <td className="debug-accuracy-num">{formatAccuracyNumber(row.measured, row.unit)} {row.unit}</td>
+                          <td className="debug-accuracy-num">{formatAccuracyNumber(row.tolerance, row.unit)} {row.unit}</td>
+                          <td className={row.passed ? "debug-accuracy-pass" : "debug-accuracy-fail"}>{row.passed ? "Pass" : "Fail"}</td>
+                        </tr>
+                      )),
+                    ];
+                  })}
+                </tbody>
+              </table>
+              <p className="debug-note">
+                Known limits: refraction near the horizon depends on the weather (standard models differ by 1–2′ below about 5°); the
+                Moon's distance agrees with DE441 to about 20 km and its parallax reaches about 1° near the horizon; outer-planet
+                residuals grow with distance (Neptune ≤ 0.0023 AU, about 15″); TT−UTC comes from the engine's leap-second table and does
+                not know future leap seconds; WMM2025 is valid for 2025–2030 and matches real compass bearings only to about 0.5°; the
+                terminator uses a small minimum slope within about 2° of an equinox.
               </p>
             </section>
 
