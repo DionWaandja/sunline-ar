@@ -18,10 +18,8 @@ import {
   getNextMoonEvents,
   getNextSunEvents,
   getSunPosition,
-  instantFromLocalDay,
   minutesOfDay,
   observerElevation,
-  parseDayKey,
   sampleDayTrajectory,
   startOfLocalDay,
   verticalFovFor,
@@ -30,6 +28,9 @@ import {
   type ScreenInsets,
 } from "@/lib/astro";
 import { createCompassCheck, type CompassCheck as CompassCheckModel, type CompassCheckState } from "@/lib/compass";
+import { pickSharedBody, useSharedFocus } from "@/lib/sharedFocus";
+import { readStoredSharedLocation, setSharedLocation, useSharedLocation } from "@/lib/sharedLocation";
+import { nowSharedTime, resolveSelectedDate, scrubSharedTime, setSharedTimeDay, setSharedTimeInstant, useSharedTime } from "@/lib/sharedTime";
 import {
   CALIBRATION_MAX,
   CALIBRATION_MIN,
@@ -41,7 +42,6 @@ import {
   STORAGE_KEYS,
   TIME_MAX,
   TIME_MIN,
-  isGeoPoint,
   type LocationSource,
 } from "@/lib/config";
 import { getDayTimeline } from "@/lib/day";
@@ -56,40 +56,6 @@ type CameraState = "idle" | "live" | "denied" | "notfound" | "unsupported" | "er
 /* ------------------------------------------------------------------ */
 
 type PositionResult = { point: GeoPoint; accuracy: number | null };
-
-function readCachedLocation(): PositionResult | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.location);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isGeoPoint(parsed)) return null;
-    const record = parsed as Record<string, unknown>;
-    const accuracy =
-      typeof record.accuracy === "number" && Number.isFinite(record.accuracy) && record.accuracy > 0 ? record.accuracy : null;
-    return {
-      point: { latitude: parsed.latitude, longitude: parsed.longitude, elevation: observerElevation(parsed) },
-      accuracy,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedLocation(point: GeoPoint, accuracy: number | null): void {
-  try {
-    window.localStorage.setItem(
-      STORAGE_KEYS.location,
-      JSON.stringify({
-        latitude: point.latitude,
-        longitude: point.longitude,
-        elevation: observerElevation(point),
-        accuracy,
-      }),
-    );
-  } catch {
-    /* storage can be blocked (private mode) — the app still works */
-  }
-}
 
 function stopStream(stream: MediaStream | null): void {
   if (!stream) return;
@@ -213,9 +179,11 @@ export default function ArTracker() {
   /* ---------- Start / session state ---------- */
   const [phase, setPhase] = useState<Phase>("idle");
   const [startNote, setStartNote] = useState("");
-  const [location, setLocation] = useState<GeoPoint>(DEFAULT_LOCATION);
-  const [locationSource, setLocationSource] = useState<LocationSource>("default");
-  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
+  /* The observer's place is shared with Home and the Observatory. */
+  const { point: location, source: locationSource, accuracy: locationAccuracy } = useSharedLocation();
+  /* The picked body is shared with Home, the Observatory and the Solar System. */
+  const focus = useSharedFocus();
+  const focusRequest = focus.body === "sun" || focus.body === "moon" ? { body: focus.body, seq: focus.seq } : null;
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [sensorMode, setSensorMode] = useState<SensorMode>("pending");
@@ -236,11 +204,10 @@ export default function ArTracker() {
   const [calibration, setCalibrationState] = useState(0);
   const [settingsReady, setSettingsReady] = useState(false);
 
-  /* ---------- Time ---------- */
-  const [live, setLive] = useState(true);
+  /* ---------- Time (the same shared store as Home, the Observatory and the Solar System) ---------- */
+  const sharedTime = useSharedTime();
+  const live = sharedTime.live;
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [dateStr, setDateStr] = useState(() => dayKey(new Date()));
-  const [minutes, setMinutes] = useState(() => minutesOfDay(new Date()));
 
   /* ---------- Refs ---------- */
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -341,6 +308,11 @@ export default function ArTracker() {
     return () => window.clearInterval(id);
   }, [live, phase]);
 
+  /* The screen is kept while another tab is open, so re-read the clock when it comes back. */
+  useEffect(() => {
+    if (phase === "active" && live) setNowMs(Date.now());
+  }, [live, phase]);
+
   /* ---------- Dock / top strip height measurement ---------- */
   useEffect(() => {
     if (phase !== "active") return;
@@ -375,13 +347,9 @@ export default function ArTracker() {
 
   /* ---------- Derived time ---------- */
   // Live mode follows the real clock to the second; planning mode uses the
-  // exact local wall-clock instant on the chosen day (date picker + slider).
+  // shared planning instant (date picker + slider) chosen on any screen.
   const nowMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
-  const dayStartFromKey = useMemo(() => parseDayKey(dateStr), [dateStr]);
-  const selectedDate = useMemo(() => {
-    if (live) return new Date(nowMs);
-    return instantFromLocalDay(dayStartFromKey ?? startOfLocalDay(new Date(nowMs)), minutes);
-  }, [live, nowMs, dayStartFromKey, minutes]);
+  const selectedDate = useMemo(() => resolveSelectedDate(sharedTime, nowMs), [sharedTime, nowMs]);
   const dayStartMs = useMemo(() => startOfLocalDay(selectedDate).getTime(), [selectedDate]);
   // Rise/set times and the declination change slowly: anchor them to the minute.
   const eventAnchor = useMemo(() => new Date(Math.floor(selectedDate.getTime() / 60_000) * 60_000), [selectedDate]);
@@ -449,35 +417,23 @@ export default function ArTracker() {
   const setHfov = (value: number) => setHfovState(clamp(Math.round(value), FOV_MIN, FOV_MAX));
   const setCalibration = (value: number) => setCalibrationState(clamp(value, CALIBRATION_MIN, CALIBRATION_MAX));
 
-  /* ---------- Handlers: time ---------- */
+  /* ---------- Handlers: time (all write the shared store) ---------- */
   const handleNow = () => {
-    const now = new Date();
-    setNowMs(now.getTime());
-    setDateStr(dayKey(now));
-    setMinutes(minutesOfDay(now));
-    setLive(true);
+    setNowMs(Date.now());
+    nowSharedTime();
   };
 
   const handleScrub = (value: number) => {
-    if (live) {
-      setDateStr(dayKey(new Date(nowMinuteMs)));
-      setLive(false);
-    }
-    setMinutes(clamp(Math.round(value), TIME_MIN, TIME_MAX));
+    scrubSharedTime(clamp(Math.round(value), TIME_MIN, TIME_MAX), selectedDate);
   };
 
   const handleDateChange = (value: string) => {
-    if (!parseDayKey(value)) return;
-    if (live) setMinutes(minutesOfDay(new Date(nowMinuteMs)));
-    setLive(false);
-    setDateStr(value);
+    setSharedTimeDay(value, minutesOfDay(selectedDate));
   };
 
   /** Show a chosen instant as planning time (local day + minute of day). */
   const showInstant = (target: Date) => {
-    setLive(false);
-    setDateStr(dayKey(target));
-    setMinutes(clamp(minutesOfDay(target), TIME_MIN, TIME_MAX));
+    setSharedTimeInstant(target);
   };
 
   /** Step the selected time by a number of minutes (for example +15 or −60). */
@@ -491,12 +447,9 @@ export default function ArTracker() {
     showInstant(target);
   };
 
-  /* ---------- Handlers: location ---------- */
+  /* ---------- Handlers: location (the shared store) ---------- */
   const commitLocation = (point: GeoPoint, source: LocationSource, accuracy: number | null) => {
-    setLocation(point);
-    setLocationSource(source);
-    setLocationAccuracy(accuracy);
-    if (source === "gps" || source === "manual" || source === "cached") writeCachedLocation(point, accuracy);
+    setSharedLocation(point, source, accuracy);
   };
 
   const handleManualLocation = (point: GeoPoint) => commitLocation(point, "manual", null);
@@ -560,7 +513,7 @@ export default function ArTracker() {
       enterTracker(position.point, "gps", position.accuracy);
       return;
     }
-    const cached = readCachedLocation();
+    const cached = readStoredSharedLocation();
     if (cached) {
       enterTracker(cached.point, "cached", cached.accuracy);
       return;
@@ -577,9 +530,7 @@ export default function ArTracker() {
       enterTracker(point, "manual", null);
       return;
     }
-    setLocation(DEFAULT_LOCATION);
-    setLocationSource("default");
-    setLocationAccuracy(null);
+    setSharedLocation(DEFAULT_LOCATION, "default", null);
     startingRef.current = false;
     setSensorMode("pending");
     setHeading(null);
@@ -590,7 +541,7 @@ export default function ArTracker() {
   /* ---------- Render ---------- */
   const isActive = phase === "active";
   const launchPhase = phase === "active" ? "idle" : phase;
-  const displayedMinutes = live ? minutesOfDay(selectedDate) : minutes;
+  const displayedMinutes = minutesOfDay(selectedDate);
   const displayedDate = dayKey(selectedDate);
   const clockText = formatClock(selectedDate);
   const dayLabel = formatDayLabel(selectedDate);
@@ -693,6 +644,7 @@ export default function ArTracker() {
             />
             {cameraOn ? null : <div className="stage-fallback" aria-hidden="true" />}
             <ArCanvas
+              focusRequest={focusRequest}
               sun={sun}
               moon={moon}
               samples={samples}
@@ -813,6 +765,8 @@ export default function ArTracker() {
             locationAccuracy={locationAccuracy}
             heading={heading}
             declination={declination}
+            picked={focus.body === "sun" || focus.body === "moon" ? focus.body : null}
+            onPick={pickSharedBody}
             onManualLocation={handleManualLocation}
             onLocate={handleLocate}
           />
