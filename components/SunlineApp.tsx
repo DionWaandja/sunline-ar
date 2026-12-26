@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import ArTracker from "./ArTracker";
 import ComingSoon from "./ComingSoon";
 import HomeDashboard from "./HomeDashboard";
+import Observatory from "./Observatory";
 import SplashIntro from "./SplashIntro";
 
 type Tab = "home" | "observatory" | "camera" | "solar";
@@ -81,7 +82,7 @@ export default function SunlineApp() {
       <div className="app-view" key={tab} inert={showIntro}>
         {tab === "home" ? <HomeDashboard onOpenCamera={() => setTab("camera")} /> : null}
         {tab === "camera" ? <ArTracker /> : null}
-        {tab === "observatory" ? <ComingSoon kind="observatory" onHome={() => setTab("home")} /> : null}
+        {tab === "observatory" ? <Observatory /> : null}
         {tab === "solar" ? <ComingSoon kind="solar" onHome={() => setTab("home")} /> : null}
       </div>
 

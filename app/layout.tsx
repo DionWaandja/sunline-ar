@@ -3,6 +3,7 @@ import { Cormorant_Garamond, Manrope } from "next/font/google";
 import "./globals.css";
 import "./extra.css";
 import "./premium.css";
+import "./observatory.css";
 
 const manrope = Manrope({
   subsets: ["latin"],
