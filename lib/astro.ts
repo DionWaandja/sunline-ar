@@ -136,6 +136,12 @@ export type CameraView = {
   /** Viewport size in CSS pixels. */
   width: number;
   height: number;
+  /**
+   * Vertical centre of the projection in CSS pixels. Defaults to height / 2.
+   * The camera screen sets this to the middle of the sky area that is not
+   * covered by the HUD, so pitch 0 puts the horizon where the user can see it.
+   */
+  centerY?: number;
 };
 
 export type ProjectedPoint = {
@@ -574,7 +580,7 @@ export function projectToScreen(azimuthDeg: number, altitudeDeg: number, view: C
   const zc = d.e * sinH * cosP + d.n * cosH * cosP + d.u * sinP;
 
   const cx = view.width / 2;
-  const cy = view.height / 2;
+  const cy = view.centerY ?? view.height / 2;
   const scaleX = cx / Math.tan((view.hfov * RAD) / 2);
   const scaleY = cy / Math.tan((view.vfov * RAD) / 2);
   const inFront = zc > 1e-4;
@@ -617,7 +623,7 @@ export function getScreenMarker(
 ): ScreenMarker {
   const point = projectToScreen(azimuthDeg, altitudeDeg, view);
   const cx = view.width / 2;
-  const cy = view.height / 2;
+  const cy = view.centerY ?? view.height / 2;
 
   let left = Math.max(margin, insets.left + margin);
   let right = view.width - Math.max(margin, insets.right + margin);
