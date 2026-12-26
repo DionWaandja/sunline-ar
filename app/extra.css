@@ -366,3 +366,91 @@
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* ================================================================== */
+/* Accessibility: skip link, screen-reader-only heading, touch sizes   */
+/* ================================================================== */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: fixed;
+  top: -64px;
+  left: 12px;
+  z-index: 10000;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #ffc46a;
+  color: #10131c;
+  font: 700 14px/1.2 var(--font-ui, system-ui, sans-serif);
+  text-decoration: none;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 12px;
+  outline: 2px solid #ffe2ae;
+  outline-offset: 2px;
+}
+
+.app-view:focus {
+  outline: none;
+}
+
+/* Larger touch targets on touch screens (phones and tablets). Minimum 44 x 44 px
+   for controls; sliders keep their look and get a taller touch area. */
+@media (pointer: coarse) {
+  .app button,
+  .app a[href],
+  .app summary,
+  .app select,
+  .app input:not([type="range"]),
+  .debug button,
+  .debug a[href],
+  .debug select,
+  .debug input:not([type="range"]) {
+    min-height: 44px;
+  }
+
+  .app button,
+  .app a[href],
+  .app input[type="range"] {
+    touch-action: manipulation;
+  }
+
+  .tab-item,
+  .sheet-close,
+  .help-btn,
+  .dock-collapse,
+  .dock-icon-btn,
+  .btn-now,
+  .solar-close,
+  .solar-lq,
+  .solar-btn,
+  .solar-chip,
+  .view-switch-btn,
+  .chip-btn,
+  .tune-btn,
+  .globe-fly button,
+  .globe-toggles button {
+    min-width: 44px;
+  }
+
+  .app input[type="range"] {
+    min-height: 44px;
+  }
+
+  .sheet-backdrop {
+    min-height: 0;
+  }
+}

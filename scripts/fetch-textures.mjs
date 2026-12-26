@@ -13,13 +13,16 @@
  *  - Pluto: NASA/JHUAPL/SwRI New Horizons global colour mosaic
  *    (science.nasa.gov, public domain).
  *
+ * After download the textures are shrunk with sharp (when available) to the
+ * widths in SHRINK: the set drops from about 9.7 MB to about 1.2 MB.
+ *
  * The script is safe to run again: existing files that look complete are kept.
  * If a download fails, the screen falls back to a plain colour for that body
  * and the build continues.
  */
 
 import { createWriteStream } from "node:fs";
-import { mkdir, rename, stat } from "node:fs/promises";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import path from "node:path";
@@ -52,12 +55,65 @@ const FILES = [
   { name: "pluto_color_mapmosaic.jpg", minBytes: 200_000, urls: [NASA_ASSETS + "pluto_color_mapmosaic.jpg"] },
 ];
 
+/**
+ * Widths (pixels) the textures are shrunk to after download. The originals
+ * total about 9.7 MB; at these widths the set is about 1.2 MB and still sharp
+ * on a phone screen up to 1024 px wide. The step is skipped when sharp is not
+ * available, so the build still works with the original files.
+ */
+const SHRINK = {
+  "earth_atmos_2048.jpg": 1024,
+  "earth_lights_2048.png": 1024,
+  "earth_clouds_1024.png": 1024,
+  "2k_mercury.jpg": 1024,
+  "2k_venus_surface.jpg": 1024,
+  "2k_moon.jpg": 1024,
+  "2k_mars.jpg": 1024,
+  "2k_jupiter.jpg": 1024,
+  "2k_saturn.jpg": 1024,
+  "2k_uranus.jpg": 512,
+  "2k_neptune.jpg": 512,
+  "pluto_color_mapmosaic.jpg": 1024,
+};
+
 async function good(name, minBytes) {
   try {
     const info = await stat(path.join(OUT_DIR, name));
-    return info.size >= minBytes;
+    // A shrunk texture is smaller than the downloaded original; accept it.
+    return info.size >= Math.min(minBytes, 2_000);
   } catch {
     return false;
+  }
+}
+
+async function shrinkTextures() {
+  let sharp;
+  try {
+    sharp = (await import("sharp")).default;
+  } catch {
+    return;
+  }
+  for (const [name, width] of Object.entries(SHRINK)) {
+    const file = path.join(OUT_DIR, name);
+    try {
+      if (!(await good(name, 2_000))) continue;
+      const meta = await sharp(file).metadata();
+      if (!meta.width || meta.width <= width) continue;
+      const temp = `${file}.opt`;
+      const pipelineSharp = sharp(file).resize({ width });
+      if (/\.jpe?g$/i.test(name)) await pipelineSharp.jpeg({ quality: 80 }).toFile(temp);
+      else await pipelineSharp.png({ compressionLevel: 9 }).toFile(temp);
+      const before = (await stat(file)).size;
+      const after = (await stat(temp)).size;
+      if (after < before) {
+        await rename(temp, file);
+        console.log(`[textures] shrunk ${name}: ${Math.round(before / 1024)} KB → ${Math.round(after / 1024)} KB`);
+      } else {
+        await rm(temp, { force: true });
+      }
+    } catch (error) {
+      console.warn(`[textures] could not shrink ${name}: ${error.message}`);
+    }
   }
 }
 
@@ -95,6 +151,7 @@ async function main() {
       console.warn(`[textures] could not download ${file.name}`);
     }
   }
+  await shrinkTextures();
   if (failed > 0) {
     // Do not stop the build: the screens show a clear fallback if a texture is missing,
     // and the rest of the app does not need the textures.
