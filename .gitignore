@@ -29,8 +29,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 
-# generated before build (scripts/copy-maplibre-worker.mjs)
+# generated before/after build (scripts/copy-maplibre-worker.mjs, scripts/write-sw-precache.mjs)
 /public/maplibre
+/public/sw-precache.json
 
 # local test artefacts
 /shots
