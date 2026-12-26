@@ -5,9 +5,10 @@
  * The per-tab code (Observatory, Camera globe, Solar System) is split into
  * separate chunks, so without this list a first offline visit to those tabs
  * fails. This script lists every file the build wrote under .next/static
- * (JavaScript, CSS, fonts), plus the generated planet textures in
- * public/textures and the MapLibre worker in public/maplibre, as URL paths
- * the service worker can cache.
+ * (JavaScript, CSS, fonts) plus the generated planet textures in
+ * public/textures, as URL paths the service worker can cache.
+ * The MapLibre worker in public/maplibre is not listed: Vercel does not serve
+ * that .mjs file, and MapLibre uses its own bundled worker in production.
  *
  * Run by `npm run build` in package.json.
  */
@@ -38,7 +39,6 @@ try {
     .sort();
   for (const [dir, prefix, extensions] of [
     ["textures", "/textures/", new Set([".jpg", ".png"])],
-    ["maplibre", "/maplibre/", new Set([".mjs", ".js"])],
   ]) {
     const full = path.join(root, "public", dir);
     let entries = [];

@@ -80,9 +80,7 @@ async function precacheBuildAssets(cache) {
     const list = await response.json();
     if (!Array.isArray(list)) return;
     const urls = list.filter(
-      (url) =>
-        typeof url === "string" &&
-        (url.startsWith("/_next/static/") || url.startsWith("/textures/") || url.startsWith("/maplibre/"))
+      (url) => typeof url === "string" && (url.startsWith("/_next/static/") || url.startsWith("/textures/"))
     );
     // Six at a time, so the page keeps its share of the network while installing.
     for (let i = 0; i < urls.length; i += 6) {
