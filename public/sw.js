@@ -11,7 +11,7 @@
  *  - Static assets: cache first, then network (and remember new files).
  */
 
-const VERSION = "sunline-ar-v6";
+const VERSION = "sunline-ar-v7";
 const SHELL = "/";
 const PAGES = ["/", "/debug"];
 const CORE_ASSETS = [
