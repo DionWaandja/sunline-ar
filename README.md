@@ -106,11 +106,46 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
     known limits (refraction near the horizon, lunar parallax, outer planets and Pluto, time
     zones and leap seconds, WMM2025 validity and real compass error, terminator near the
     equinox).
+  - **Accuracy suite with references and tolerances** — 63 of 63 checks pass. References: USNO
+    almanac and rise/set/transit API (London, Sydney, New York, Windhoek, Tromsø), NASA/JPL
+    Horizons DE441 (planet, Pluto and Moon vectors, apparent RA/Dec, distance, illumination,
+    angular size), NOAA/NCEI WMM2025 official test values (100 rows), and exact spherical geometry.
+    Worst errors: Sun 0.07′ azimuth and 0.31′ altitude (limits 0.6′ / 1.0′), rise/set within 30 s
+    (limit 90 s); Moon 0.55′ azimuth (limit 1.0′), distance within 18 km (limit 50 km); planet
+    direction 2.1″–15.1″ (limits 5″–25″); WMM2025 declination within 0.005° (limit 0.01°).
+    Full tables and exact queries: [`docs/ACCURACY.md`](docs/ACCURACY.md).
   - **One engine, every screen** — Home, Observatory, Camera AR, 3D Globe, Solar System and
     `/debug` all take their Sun, Moon, planet, subsolar and sublunar values from the central
     engine modules. Raw SunCalc stays only on `/debug` as a comparison. The accuracy work found
     and fixed one engine error: the globe's sublunar point used a surface observer at 0°N 0°E
     instead of the Earth's centre, which moved the Moon's overhead point by up to ~1°.
+- **Performance, accessibility and offline QA (Stage 9)** — measured on the live production build
+  in a cloud browser (desktop-class machine, phone 390×844 and desktop 1440×900; **not a real
+  phone**). Full numbers, sources and open items are in [`docs/FINAL-REPORT.md`](docs/FINAL-REPORT.md).
+  - **Speed** — Home: first paint 0.2 s, main content 0.33 s, no layout shift, one 62 ms long task,
+    629 KB of scripts. Observatory adds about 0.6 MB, the Camera globe about 1.6 MB, Solar System
+    about 1.6 MB plus 1.25 MB of planet maps. Frame rates in the cloud browser: Observatory ~15 fps,
+    globe drag 2–11 fps, Solar System 3–8 fps, Home 60 fps. The 3D scenes keep their automatic
+    quality drop and Low quality switches.
+  - **Fixes** — planet maps shrunk at build from 9.7 MB to 1.22 MB; after `next build`,
+    `scripts/write-sw-precache.mjs` writes `public/sw-precache.json` (37 code/font files + 13
+    textures) so the service worker caches every tab for a first offline visit; textures are served
+    from the app's own origin; `/favicon.ico` is a static route (`app/favicon.ico/route.ts`) so it no
+    longer returns 404; controls get a 44×44 px minimum hit area on touch screens
+    (`@media (pointer: coarse)` in `app/extra.css`).
+  - **Accessibility** — axe-core finds 0 WCAG 2.0/2.1 A/AA violations on all four tabs at phone and
+    desktop size. Added: skip link, a named `main` landmark and hidden top heading on every tab,
+    focus on open and Escape to close for the help and compass sheets, touch targets, and page zoom
+    is no longer blocked (`maximumScale` removed). Reduced-motion support was already in place.
+  - **Service worker** — version `sunline-ar-v11`. After one online visit every tab opens offline,
+    including the 3D Earth and the planet maps. A failed map tile shows a clear message and
+    **Retry map** over the drawn globe; a missing texture shows a message with a retry, never a
+    blank screen.
+  - **Known limits** — no real-phone test was done; 3D frame rates are low on the test GPU; first
+    open of Solar System has one long pause (textures and shaders); the generated MapLibre worker
+    `.mjs` is not served by Vercel (the globe uses MapLibre's bundled worker); Solar System Scope
+    maps in the Vercel build come from a jsDelivr mirror of the same CC BY 4.0 files because the
+    official site returned 404 to the build machine; the offline cache is about 2 MB larger.
 - **3D globe (Stage 7)** — the **Camera** tab now opens on a MapLibre GL 3D globe
   (`projection: { type: 'globe' }`), with a view switcher **3D Globe | AR Camera** above the dock.
   - **Map** — dark grey base tiles (Esri, no key), scroll or pinch to zoom to the cursor, drag to
@@ -189,11 +224,13 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
 - **Field of view** — presets 0.5× (wide), 1× (main) and 2× (tele), plus a fine slider (30°–100°
   horizontal, vertical = 0.75 × horizontal; 1× is 60° × 45°).
 - **Red Night-Vision Mode** — tints the HUD, the canvas and the camera feed red.
-- **Works offline** — web app manifest, service worker and a cached app shell (including `/debug`).
-  After the first load the app opens with no signal. The last position and its accuracy are cached
-  for offline starts. The service worker is registered by the app shell, so the Home screen alone
-  is enough to fill the cache. Map tiles viewed on the 3D globe are kept in a second cache
-  (`sunline-tiles-v1`, up to 400 tiles) that survives app updates.
+- **Works offline** — web app manifest, service worker (`sunline-ar-v11`) and a cached app shell
+  (including `/debug`). The worker also caches every per-tab code chunk and every planet texture
+  listed in `/sw-precache.json`, so after one online visit each tab opens offline from a fresh
+  start. The last position and its accuracy are cached for offline starts. The service worker is
+  registered by the app shell, so the Home screen alone is enough to fill the cache. Map tiles
+  viewed on the 3D globe are kept in a second cache (`sunline-tiles-v1`, up to 400 tiles) that
+  survives app updates.
 - **Desktop testing** — with no orientation sensors, drag the sky to pan and tilt. A mouse or touch
   drag also nudges the view when a compass is active. In the Observatory a mouse drag turns the
   Earth, the wheel zooms and a double click focuses on a place.
@@ -359,7 +396,14 @@ Reference values are written as constants in the tests with their source in the 
   `scripts/fetch-accuracy-refs.mjs` — refreshes the references; `scripts/accuracy-summary.mjs` —
   `npm run accuracy`; `docs/ACCURACY.md` — the tolerance report.
 - `app/icons/[name]/route.ts` + `lib/icon-art.ts` — app icons drawn in code and rendered to PNG at
-  build time, so the repository holds no binary files.
+  build time, so the repository holds no binary files; `app/favicon.ico/route.ts` serves
+  `/favicon.ico` wrapped from the same icon art.
+- `scripts/write-sw-precache.mjs` — writes `public/sw-precache.json` after `next build` (all
+  `/_next/static` JS, CSS and font files plus the generated planet textures); the service worker
+  reads it during install.
+- `docs/FINAL-REPORT.md` — the closing report: what was built, what was kept, data sources,
+  accuracy summary, performance and accessibility results, offline results, limitations and open
+  items. `docs/ACCURACY.md` — the tolerance report.
 
 ## Install on a phone (Android / iOS)
 
