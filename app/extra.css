@@ -315,3 +315,54 @@
     text-transform: uppercase;
   }
 }
+
+/* Engine accuracy table on /debug */
+.debug-accuracy {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dbg-ink-2);
+}
+
+.debug-accuracy th,
+.debug-accuracy td {
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.debug-accuracy thead th {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dbg-muted);
+}
+
+.debug-accuracy .debug-accuracy-group th {
+  padding-top: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffc46a;
+  border-bottom-color: rgba(255, 196, 106, 0.25);
+}
+
+.debug-accuracy-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.debug-accuracy-pass {
+  color: #7fe0b0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.debug-accuracy-fail {
+  color: #ff8a8a;
+  font-weight: 700;
+  white-space: nowrap;
+}

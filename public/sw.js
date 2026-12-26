@@ -13,7 +13,7 @@
  *    so map areas that were viewed once stay available offline in a canyon.
  */
 
-const VERSION = "sunline-ar-v8";
+const VERSION = "sunline-ar-v9";
 /** Map tiles that were viewed once. Kept when the app version changes. */
 const TILE_CACHE = "sunline-tiles-v1";
 const MAX_TILES = 400;
