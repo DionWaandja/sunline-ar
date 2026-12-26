@@ -1,0 +1,630 @@
+/*
+ * Sunline — Observatory (Stage 2).
+ * Styles for the 3D Earth screen, its controls and its time panel.
+ * Uses the Stage 1 tokens from premium.css (gold, silver, midnight surfaces).
+ */
+
+.obs {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #02040a;
+  color: #eceff4;
+}
+
+/* ---------- Scene area ---------- */
+
+.obs-scene {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.obs-stage {
+  position: absolute;
+  inset: 0;
+}
+
+.obs-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.obs-canvas:active {
+  cursor: grabbing;
+}
+
+.obs-shade {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 96px;
+  background: linear-gradient(180deg, rgba(2, 4, 10, 0.72), rgba(2, 4, 10, 0));
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ---------- Top bar ---------- */
+
+.obs-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(12px + env(safe-area-inset-top)) 14px 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.obs-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.obs-kicker {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #e2bc78;
+}
+
+.obs-badge {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(6, 10, 18, 0.55);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #b8c2d0;
+  white-space: nowrap;
+}
+
+.obs-quality-chip {
+  flex: none;
+  max-width: 46%;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(6, 10, 18, 0.55);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #9aa5b4;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Loading and error states ---------- */
+
+.obs-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgba(2, 4, 10, 0.74);
+  color: #c4ccd8;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.obs-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  border-top-color: #e2bc78;
+  animation: obsSpin 1s linear infinite;
+}
+
+@keyframes obsSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.obs-error {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(2, 4, 10, 0.84);
+  color: #e6eaee;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.obs-error p {
+  margin: 0;
+  max-width: 34ch;
+}
+
+/* ---------- Scene labels (Sun, Moon, You) ---------- */
+
+.obs-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(5, 8, 14, 0.72);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  translate: -50% -150%;
+  transition: opacity 0.2s ease;
+  will-change: transform, opacity;
+}
+
+.obs-label i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.obs-label-sun {
+  color: #f2d6a2;
+}
+
+.obs-label-sun i {
+  background: #e2bc78;
+}
+
+.obs-label-moon {
+  color: #d3dcec;
+}
+
+.obs-label-moon i {
+  background: #c9d3e4;
+}
+
+.obs-label-you {
+  color: #ffe6b8;
+  border-color: rgba(226, 188, 120, 0.45);
+  translate: -50% 18%;
+}
+
+.obs-label-you i {
+  background: #f2d6a2;
+}
+
+/* ---------- First-time hint ---------- */
+
+.obs-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 68px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  max-width: calc(100% - 28px);
+  padding: 8px 14px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(6, 10, 18, 0.74);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: #c4ccd8;
+  text-align: center;
+  pointer-events: none;
+  animation: obsHintIn 0.5s ease both;
+}
+
+.obs-hint i {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: #828d9e;
+}
+
+@keyframes obsHintIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------- Scene action buttons ---------- */
+
+.obs-actions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+}
+
+.obs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 12, 20, 0.66);
+  color: #e6eaf0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.obs-btn-gold {
+  border-color: rgba(226, 188, 120, 0.48);
+  background: rgba(226, 188, 120, 0.14);
+  color: #f2d6a2;
+}
+
+@media (hover: hover) {
+  .obs-btn:hover {
+    border-color: rgba(255, 255, 255, 0.3);
+    color: #ffffff;
+  }
+
+  .obs-btn-gold:hover {
+    border-color: rgba(226, 188, 120, 0.75);
+    color: #ffecc8;
+  }
+}
+
+/* ---------- Time and place panel ---------- */
+
+.obs-panel {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(7, 10, 17, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.obs-now {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.obs-clock-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.obs-clock {
+  font-family: var(--font-display);
+  font-size: clamp(30px, 9vw, 38px);
+  font-weight: 500;
+  line-height: 0.9;
+  color: #eceff4;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: "lnum" 1, "tnum" 1;
+}
+
+.obs-date {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #b8c2d0;
+  white-space: nowrap;
+}
+
+.obs-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #828d9e;
+}
+
+.obs-fact b {
+  color: #d9dfe8;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.obs-fact > span {
+  color: #b8c2d0;
+}
+
+.obs-fact-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+.obs-fact-dot.is-gold {
+  background: #e2bc78;
+}
+
+.obs-fact-dot.is-silver {
+  background: #c9d3e4;
+}
+
+.obs-scrub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.obs-scrub-label {
+  flex: none;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #828d9e;
+  white-space: nowrap;
+}
+
+.obs-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 32px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.obs-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #e2bc78 0%, #e2bc78 var(--fill, 50%), rgba(255, 255, 255, 0.14) var(--fill, 50%), rgba(255, 255, 255, 0.14) 100%);
+}
+
+.obs-range::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.obs-range::-moz-range-progress {
+  height: 3px;
+  border-radius: 2px;
+  background: #e2bc78;
+}
+
+.obs-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -8.5px;
+  border-radius: 50%;
+  border: 2px solid #0a0e16;
+  background: #f2d6a2;
+  box-shadow: 0 0 0 3px rgba(226, 188, 120, 0.14);
+}
+
+.obs-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #0a0e16;
+  background: #f2d6a2;
+}
+
+.obs-now-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: #dbe1e9;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.obs-now-btn.is-live {
+  border-color: rgba(240, 164, 58, 0.38);
+  background: rgba(240, 164, 58, 0.14);
+  color: #f6c987;
+}
+
+.obs-now-btn .live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0a43a;
+  animation: obsLivePulse 2.6s ease-in-out infinite;
+}
+
+@keyframes obsLivePulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+.obs-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.obs-note {
+  min-width: 0;
+  font-size: 9.5px;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  color: #75808f;
+}
+
+.obs-toggle {
+  flex: none;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: #aab3c0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.obs-toggle.is-on {
+  border-color: rgba(226, 188, 120, 0.5);
+  background: rgba(226, 188, 120, 0.12);
+  color: #f2d6a2;
+}
+
+/* ---------- Landscape and short screens ---------- */
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .obs {
+    flex-direction: row;
+  }
+
+  .obs-scene {
+    flex: 1 1 auto;
+  }
+
+  .obs-panel {
+    flex: 0 0 300px;
+    width: 300px;
+    justify-content: center;
+    gap: 10px;
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+    border-top: 0;
+    border-left: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .obs-facts,
+  .obs-note {
+    display: none;
+  }
+
+  .obs-now {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .obs-top {
+    padding-right: 8px;
+  }
+
+  .obs-quality-chip {
+    display: none;
+  }
+
+  .obs-hint {
+    bottom: 62px;
+  }
+}
+
+@media (max-width: 360px) {
+  .obs-panel {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .obs-date {
+    display: none;
+  }
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .obs-spinner,
+  .obs-now-btn .live-dot {
+    animation: none;
+  }
+
+  .obs-hint {
+    animation: none;
+  }
+
+  .obs-label,
+  .obs-btn {
+    transition: none;
+  }
+}
