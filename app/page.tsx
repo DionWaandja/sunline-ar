@@ -1,5 +1,5 @@
-import ArTracker from "@/components/ArTracker";
+import SunlineApp from "@/components/SunlineApp";
 
 export default function Page() {
-  return <ArTracker />;
+  return <SunlineApp />;
 }
