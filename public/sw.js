@@ -91,6 +91,7 @@ function isStaticAsset(pathname) {
     pathname.startsWith("/_next/static/") ||
     pathname.startsWith("/icons/") ||
     pathname.startsWith("/textures/") ||
+    pathname.startsWith("/maplibre/") ||
     pathname === "/manifest.webmanifest"
   );
 }
