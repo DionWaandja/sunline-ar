@@ -36,8 +36,44 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
   the clouds and pixel ratio, and the scene lowers its own detail (clouds → resolution → stars) if
   the frame rate stays low. The scene says plainly that it is a calculated view from real
   ephemerides, not a photograph. three.js loads only when the tab is opened.
-- **Navigation** — four tabs: **Home**, **Observatory**, **Camera**, **Solar System**. Home,
-  Observatory and Camera work today. Solar System says plainly that it is coming next.
+- **Solar System (Stage 4)** — a calculated 3D map of the Solar System:
+  - **Positions from a real ephemeris** — every planet, Earth's Moon and Pluto come from
+    `astronomy-engine` (`HelioVector`, `GeoVector`, `HelioDistance`; VSOP87 theory for the
+    planets, numerical integration for Pluto, a lunar theory for the Moon) for the selected
+    instant. All maths is in UTC; local time is shown only for display. Positions are recomputed
+    whenever the date or time changes. On 2026-12-26 00:00 UTC they agree with JPL Horizons
+    (DE441) to 0.000012–0.0022 AU for the planets and Pluto, and 81 km for the Moon. The full
+    per-body accuracy we claim is in `lib/solarFacts.ts` and in the help sheet.
+  - **Scene** — the Sun at the centre with a drawn warm glow; the eight planets, the Moon and
+    Pluto lit from the Sun's direction with real NASA/Solar System Scope surface maps (downloaded
+    at build time, served from the app's own origin); Saturn's rings (real ring plane and ring
+    texture); orbit lines sampled from the same engine with their real plane and tilt; an
+    asteroid belt drawn as a dust ring and labelled a representation; a star field backdrop.
+  - **Two labelled scales** — **Readable** compresses distances and inflates sizes, labelled
+    *"distances and sizes exaggerated"*, and the planet panel names the exact size and distance
+    factors for the selected body. **True scale** uses 1 AU = 20 units and real radii; planets
+    smaller than a pixel get a thin ring marker.
+  - **Exploration** — drag to rotate, pinch or scroll to zoom, tap a body or pick it from the
+    body list to focus the camera; **Sun**, **Earth** and **Whole system** buttons; a planet
+    panel with distance from the Sun, distance from Earth, current distance in km, apparent
+    position (RA, Dec, elongation), orbital and rotation period, diameter, mass, mean temperature,
+    moon count, the display factor in use and the accuracy note. All facts live in
+    `lib/solarFacts.ts` (NASA NSSDC fact sheets, accessed December 2026).
+  - **Time** — a date and time field (local time, UTC shown), −1 d / +1 d steps, play forwards
+    and reverse, and **Now**; the time is the shared store in `lib/sharedTime.ts`, so Home and
+    Observatory follow it.
+  - **Honesty** — a permanent line on the screen says positions are calculated from the
+    astronomy-engine ephemeris for the selected time, that sizes, distances and belt density may
+    be exaggerated, and that nothing is a photograph. A legend and a help sheet say what is
+    calculated and what is drawn or exaggerated.
+  - **Performance and access** — the screen and the three.js scene load only when the tab opens;
+    quality steps down automatically (texture size, belt points, stars, sphere detail, pixel
+    ratio) when the frame rate stays low, plus a manual **Low quality** switch; the loop pauses
+    when the document is hidden; all geometries, textures and materials are disposed on unmount;
+    large touch targets, screen-reader labels, arrow-key navigation in the body list, and
+    reduced-motion (instant camera moves).
+- **Navigation** — four tabs: **Home**, **Observatory**, **Camera**, **Solar System**. All four
+  screens work.
 - **Design** — deep midnight black, navy and charcoal surfaces, solar gold and lunar silver
   accents, amber only for live status. Manrope for UI text and Cormorant Garamond for display
   numerals, self-hosted by Next.js (offline safe).
@@ -154,13 +190,13 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
   and the star field is turned by −sidereal time. Sun and Moon distances on screen are not to
   scale (the labels and readouts give the real numbers).
 - **Projection** — `projectToScreen` uses a pinhole model with heading, pitch and field of view.
-  A body behind the camera is never drawn in the view; it gets an edge arrow only.
+  A body behind the camera is never drawn in the view; the edge markers only mark its direction.
 - **Smoothing** — sensor jitter is reduced with a time-based circular low-pass filter
   (time constant 85 ms).
 
 ## Tests
 
-`npm test` runs 44 unit tests with Node's built-in test runner:
+`npm test` runs 57 unit tests with Node's built-in test runner:
 
 - `tests/geomag.test.ts` — WMM2025 declination against the official NOAA WMM2025 test values,
   sign checks for London, Sydney and New York, date clamping.
@@ -170,6 +206,12 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
 - `tests/compass.test.ts` — the compass check state machine: travel accumulates, settling needs a
   still window, a sudden step restarts it, grading of the heading spread, a stale sensor restarts
   the check, and moving the phone too slowly never finishes.
+- `tests/solar.test.ts` — heliocentric positions of the eight planets and Pluto against JPL
+  Horizons (DE441) vectors at 2026-12-26 00:00 UTC, the Moon against Horizons within 150 km,
+  apparent RA/Dec against the Horizons observer table, distance consistency, elongation limits,
+  motion over days and years, UTC-offset handling, orbit samples (start point, closure, Mars and
+  Mercury orbital tilts, Moon orbit radius), the readable and true display scales, and fact-file
+  completeness.
 - `tests/astro.test.ts` — azimuth conversion and compass directions, a north-facing view never
   showing a body at 180°, Sun and Moon positions (azimuth, geometric altitude, apparent altitude,
   parallax, illumination) against the USNO Celestial Navigation API at four date/place pairs
@@ -183,7 +225,7 @@ Reference values are written as constants in the tests with their source in the 
 
 - `app/page.tsx` — renders the app shell.
 - `app/layout.tsx` — fonts (Manrope, Cormorant Garamond), metadata, CSS layers
-  (`globals.css`, `extra.css`, `premium.css`, `observatory.css`, `camera.css`).
+  (`globals.css`, `extra.css`, `premium.css`, `observatory.css`, `camera.css`, `solar.css`).
 - `app/premium.css` — the current design system for all screens; `app/observatory.css` styles the
   Observatory screen; `app/camera.css` styles the Stage 3 camera additions (sensor strip, hour
   rows, step and jump buttons, compass check and help sheets).
@@ -193,13 +235,22 @@ Reference values are written as constants in the tests with their source in the 
   atmosphere, stars, Sun/Moon/observer markers, camera controls, adaptive quality, disposal). It is
   loaded with `next/dynamic` only when the tab is opened.
 - `lib/observatory.ts` — subsolar and sublunar points, sidereal time (no three.js here).
-- `lib/sharedTime.ts` — one shared live/planning time state for Home and the Observatory.
-- `scripts/fetch-textures.mjs` — downloads the public-domain Earth textures into `public/textures`.
+- `lib/sharedTime.ts` — one shared live/planning time state for Home, the Observatory and the
+  Solar System.
+- `scripts/fetch-textures.mjs` — downloads the Earth textures and the Solar System surface maps
+  into `public/textures` at build time (Earth: NASA Blue Marble; planets, Moon and Saturn's rings:
+  Solar System Scope, CC BY 4.0; Pluto: NASA/JHUAPL/SwRI New Horizons mosaic, public domain).
 - `public/textures/` — generated at build time (not in the repository).
 - `components/SplashIntro.tsx` — galaxy startup animation.
 - `components/HomeDashboard.tsx` — Home screen; `SkyBackdrop.tsx` (sky canvas),
   `DayTimeline.tsx` (draggable day timeline), `MoonGlyph.tsx` (moon phase icon).
-- `components/ComingSoon.tsx` — honest placeholder screen for Solar System.
+- `components/SolarSystem.tsx` — Solar System screen (3D scene host, body list, planet panel,
+  time controls, legend, view actions); `components/solar/SolarScene.tsx` — the three.js scene
+  (bodies, textures, rings, orbits, belt, camera controls, adaptive quality, disposal), loaded
+  with `next/dynamic` only when the tab opens; `components/SolarHelp.tsx` — help sheet;
+  `app/solar.css` — Solar System styles. `lib/solar.ts` — positions, orbit sampling, apparent
+  place, distances and display-scale helpers (no three.js); `lib/solarFacts.ts` — facts, sources,
+  accuracy notes, texture names and display parameters.
 - `lib/day.ts` — day timeline: rise/set events of the local day, golden and blue hour, solar noon.
 - `lib/astro.ts` — Sun/Moon positions with corrections, rise/set, trajectory sampling, smoothing,
   projection, orientation → view, time and text helpers.
@@ -234,7 +285,7 @@ Reference values are written as constants in the tests with their source in the 
    overlay already points at true north.
 2. Point at the Sun, or at the Moon when it is visible. The icon and its “SUN +xx.x°” tag should sit
    on the real body.
-3. If the icon sits a little to one side, slide the **fine correction** slider until it lines up, then
+3. If the icon sits a little off, slide the **fine correction** slider until it lines up, then
    leave it. It is a small left/right offset on top of true north, not a replacement for it.
 4. To check the numbers, tap **Verify numbers** in the Calibrate panel (or open `/debug`). It shows
    the corrected azimuth and altitude, raw SunCalc, parallax, refraction, declination and the next
