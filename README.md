@@ -42,9 +42,37 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
   accents, amber only for live status. Manrope for UI text and Cormorant Garamond for display
   numerals, self-hosted by Next.js (offline safe).
 - **AR camera view** — rear camera video behind a transparent canvas overlay.
-- **Sun & Moon overlays** — apparent positions (azimuth and altitude), a Moon icon that shows the real
-  illumination phase, a 0° horizon line with N / E / S / W ticks, and 15-minute daily trajectory arcs
-  (solid above the horizon, dashed below it). Arcs and icons come from the same functions.
+- **Camera tracker (Stage 3)** — the Sun & Moon camera screen is now a full sky compass:
+  - **Sun overlay** — Sun icon at the calculated position, with azimuth, compass point and altitude
+    beside it; a smooth daily path (5-minute samples, solid above the horizon, dashed below) with a
+    thick warm band for golden hour and a thick blue band for blue hour; diamond markers for
+    sunrise, solar noon and sunset with their times; edge arrows with the altitude when the Sun is
+    off screen.
+  - **Moon overlay** — Moon icon drawn with the real phase shape and illumination %, azimuth and
+    altitude beside it, edge arrow when off screen, and a daily Moon path (solid above, dashed
+    below) with moonrise and moonset markers.
+  - **Time travel** — step the time by −1 h, −15 min, +15 min and +1 h, or jump to the next
+    sunrise, solar noon, sunset, moonrise and moonset from one row of buttons with their times.
+  - **Golden and blue hour** — the readout names both windows with start and end times for the
+    selected day.
+  - **Sensor health strip** — always visible at the top: camera state, GPS accuracy in metres (or
+    the saved place), compass accuracy (or "none, drag"), whether absolute orientation is
+    available, and the magnetic declination in use. Missing or drifting sensors are stated in plain
+    words.
+  - **Compass check** — a short figure-of-eight flow (move the phone in a figure of eight for about
+    10 seconds) that reads the compass, then reports the heading spread as good, fair or poor, and
+    restarts when the sensor goes quiet. A note tells you if the phone reports no absolute
+    orientation.
+  - **Honest labels** — every marker tag and edge arrow ends with "calculated", the top bar shows
+    a **Calculated** badge, and the readout says "Predicted, not detected by the camera". Nothing on
+    the screen suggests the app found the Sun or Moon in the video: no boxes or circles are drawn
+    around anything in the picture. A **?** help sheet explains calculated position, phone
+    alignment, the camera picture, and golden and blue hour.
+  - **Red Night** — the whole camera HUD, overlays and sheets turn red and stay readable.
+  - **Layout** — the projection centre sits in the sky area that the top strip and the dock leave
+    free, so the horizon and the paths stay visible. On a short landscape screen the dock fills the
+    area under the top strip and scrolls inside itself. Reduced motion turns off the figure-of-eight
+    animation.
 - **Accurate positions** — high-precision ephemeris, topocentric parallax (up to ~1° for the Moon),
   and atmospheric refraction (~0.5° at the horizon, scaled for the observer's altitude above sea
   level).
@@ -132,13 +160,16 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
 
 ## Tests
 
-`npm test` runs 37 unit tests with Node's built-in test runner:
+`npm test` runs 44 unit tests with Node's built-in test runner:
 
 - `tests/geomag.test.ts` — WMM2025 declination against the official NOAA WMM2025 test values,
   sign checks for London, Sydney and New York, date clamping.
 - `tests/observatory.test.ts` — subsolar and sublunar points: the Sun overhead on the equator at
   the March equinox, ±23.44° at the solstices, Greenwich noon longitudes for the equation of time,
   the antimeridian at midnight, Moon distance limits, and sidereal time advancing 15.04° per hour.
+- `tests/compass.test.ts` — the compass check state machine: travel accumulates, settling needs a
+  still window, a sudden step restarts it, grading of the heading spread, a stale sensor restarts
+  the check, and moving the phone too slowly never finishes.
 - `tests/astro.test.ts` — azimuth conversion and compass directions, a north-facing view never
   showing a body at 180°, Sun and Moon positions (azimuth, geometric altitude, apparent altitude,
   parallax, illumination) against the USNO Celestial Navigation API at four date/place pairs
@@ -152,9 +183,10 @@ Reference values are written as constants in the tests with their source in the 
 
 - `app/page.tsx` — renders the app shell.
 - `app/layout.tsx` — fonts (Manrope, Cormorant Garamond), metadata, CSS layers
-  (`globals.css`, `extra.css`, `premium.css`, `observatory.css`).
+  (`globals.css`, `extra.css`, `premium.css`, `observatory.css`, `camera.css`).
 - `app/premium.css` — the current design system for all screens; `app/observatory.css` styles the
-  Observatory screen.
+  Observatory screen; `app/camera.css` styles the Stage 3 camera additions (sensor strip, hour
+  rows, step and jump buttons, compass check and help sheets).
 - `components/SunlineApp.tsx` — four-tab shell, startup gate, service worker registration.
 - `components/Observatory.tsx` — Observatory screen (time panel, controls, loading and error
   states). `components/observatory/EarthScene.tsx` — the three.js scene (Earth shaders, clouds,
@@ -173,9 +205,15 @@ Reference values are written as constants in the tests with their source in the 
   projection, orientation → view, time and text helpers.
 - `lib/geomag.ts` — WMM2025 magnetic declination.
 - `lib/config.ts` — defaults, limits, storage keys, validation helpers.
-- `components/ArCanvas.tsx` — canvas draw loop, sensors, drag, heading reporting.
-- `components/ArTracker.tsx` — camera tab state machine, start flow, time, location, settings.
-- `components/BottomDock.tsx` — camera readout and controls.
+- `components/ArCanvas.tsx` — canvas draw loop, sensors, drag, heading reporting, path bands and
+  path markers, compass sampling for the compass check.
+- `components/ArTracker.tsx` — camera tab state machine, start flow, time, location, settings,
+  sensor health strip, sheets.
+- `components/CompassCheck.tsx` — figure-of-eight compass check sheet.
+- `components/CameraHelp.tsx` — help sheet: calculated position vs phone alignment vs picture.
+- `lib/compass.ts` — compass check logic (travel, settle window, heading spread, grade).
+- `components/BottomDock.tsx` — camera readout and controls (hour windows, calculated note, step
+  and jump buttons, compass check entry, declination line).
 - `components/LaunchOverlay.tsx` — camera launch screen, manual coordinates (lat, lon, altitude).
 - `components/DebugPanel.tsx`, `app/debug/page.tsx` — verification page.
 - `app/icons/[name]/route.ts` + `lib/icon-art.ts` — app icons drawn in code and rendered to PNG at
