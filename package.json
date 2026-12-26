@@ -5,7 +5,7 @@
   "description": "Sunline AR — offline-capable AR Sun & Moon camera tracker for outdoor and canyon photographers.",
   "scripts": {
     "dev": "next dev",
-    "prebuild": "node scripts/fetch-textures.mjs",
+    "prebuild": "node scripts/fetch-textures.mjs && node scripts/copy-maplibre-worker.mjs",
     "build": "next build",
     "start": "next start",
     "textures": "node scripts/fetch-textures.mjs",

@@ -29,5 +29,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 
+# generated before build (scripts/copy-maplibre-worker.mjs)
+/public/maplibre
+
 # local test artefacts
 /shots
