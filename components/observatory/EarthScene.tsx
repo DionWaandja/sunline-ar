@@ -293,6 +293,26 @@ export default function EarthScene({
     };
     placeObserver();
 
+    /* The saved place arrives after the first render. Follow it: move the pin, and re-aim the
+       view while the user has not touched the camera yet. */
+    let observerKey = "";
+    let touched = false;
+    const followObserver = () => {
+      const o = latest.current.observer;
+      const key = `${o.latitude.toFixed(4)},${o.longitude.toFixed(4)}`;
+      if (key === observerKey) return;
+      observerKey = key;
+      placeObserver();
+      if (!touched) {
+        startViewForObserver();
+        scroll.theta += wrapPi(home.theta - scroll.theta);
+        scroll.phi = home.phi;
+        scroll.dist = home.dist;
+        scroll.roll = home.roll;
+      }
+    };
+    followObserver();
+
     let earthMesh: THREE.Mesh | null = null;
     let cloudsMesh: THREE.Mesh | null = null;
     let autoLevel = 0; // 0 full · 1 clouds off · 2 half resolution · 3 stars off
@@ -513,6 +533,7 @@ export default function EarthScene({
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      touched = true;
       noteInteraction();
       try {
         canvas.setPointerCapture(event.pointerId);
@@ -577,6 +598,7 @@ export default function EarthScene({
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      touched = true;
       noteInteraction();
       scroll.dist = clamp(scroll.dist * Math.exp(event.deltaY * 0.0011), CAM_MIN, CAM_MAX);
     };
@@ -675,6 +697,7 @@ export default function EarthScene({
       elapsed += dt;
 
       const p = latest.current;
+      followObserver();
 
       /* Smooth damping (instant when reduced motion is on). */
       const k = reduced || p.reducedMotion ? 1 : 1 - Math.exp(-dt * 9);
