@@ -13,6 +13,9 @@
  *  - Pluto: NASA/JHUAPL/SwRI New Horizons global colour mosaic
  *    (science.nasa.gov, public domain).
  *
+ * The Solar System Scope files also have a jsDelivr mirror, tried when the
+ * official site refuses the build machine (Vercel's build IP receives 404).
+ *
  * After download the textures are shrunk with sharp (when available) to the
  * widths in SHRINK: the set drops from about 9.7 MB to about 1.2 MB.
  *
@@ -34,6 +37,8 @@ const THREE_BASES = [
   "https://cdn.jsdelivr.net/gh/mrdoob/three.js@dev/examples/textures/planets/",
 ];
 const SSS = "https://www.solarsystemscope.com/textures/download/";
+/* Mirror of the same CC BY 4.0 files, used when the official site refuses the build machine. */
+const SSS_MIRROR = "https://cdn.jsdelivr.net/gh/elymas/solar-simulator@main/public/textures/";
 const NASA_ASSETS = "https://assets.science.nasa.gov/content/dam/science/psd/solar/2023/09/p/l/";
 
 /* name = file saved in public/textures/, urls = sources tried in order */
@@ -43,15 +48,15 @@ const FILES = [
   { name: "earth_lights_2048.png", minBytes: 200_000, urls: THREE_BASES.map((b) => b + "earth_lights_2048.png") },
   { name: "earth_clouds_1024.png", minBytes: 100_000, urls: THREE_BASES.map((b) => b + "earth_clouds_1024.png") },
   // Solar System
-  { name: "2k_mercury.jpg", minBytes: 400_000, urls: [SSS + "2k_mercury.jpg"] },
-  { name: "2k_venus_surface.jpg", minBytes: 400_000, urls: [SSS + "2k_venus_surface.jpg"] },
-  { name: "2k_moon.jpg", minBytes: 400_000, urls: [SSS + "2k_moon.jpg"] },
-  { name: "2k_mars.jpg", minBytes: 400_000, urls: [SSS + "2k_mars.jpg"] },
-  { name: "2k_jupiter.jpg", minBytes: 300_000, urls: [SSS + "2k_jupiter.jpg"] },
-  { name: "2k_saturn.jpg", minBytes: 100_000, urls: [SSS + "2k_saturn.jpg"] },
-  { name: "2k_saturn_ring_alpha.png", minBytes: 5_000, urls: [SSS + "2k_saturn_ring_alpha.png"] },
-  { name: "2k_uranus.jpg", minBytes: 40_000, urls: [SSS + "2k_uranus.jpg"] },
-  { name: "2k_neptune.jpg", minBytes: 100_000, urls: [SSS + "2k_neptune.jpg"] },
+  { name: "2k_mercury.jpg", minBytes: 400_000, urls: [SSS + "2k_mercury.jpg", SSS_MIRROR + "2k_mercury.jpg"] },
+  { name: "2k_venus_surface.jpg", minBytes: 400_000, urls: [SSS + "2k_venus_surface.jpg", SSS_MIRROR + "2k_venus_surface.jpg"] },
+  { name: "2k_moon.jpg", minBytes: 400_000, urls: [SSS + "2k_moon.jpg", SSS_MIRROR + "2k_moon.jpg"] },
+  { name: "2k_mars.jpg", minBytes: 400_000, urls: [SSS + "2k_mars.jpg", SSS_MIRROR + "2k_mars.jpg"] },
+  { name: "2k_jupiter.jpg", minBytes: 300_000, urls: [SSS + "2k_jupiter.jpg", SSS_MIRROR + "2k_jupiter.jpg"] },
+  { name: "2k_saturn.jpg", minBytes: 100_000, urls: [SSS + "2k_saturn.jpg", SSS_MIRROR + "2k_saturn.jpg"] },
+  { name: "2k_saturn_ring_alpha.png", minBytes: 5_000, urls: [SSS + "2k_saturn_ring_alpha.png", SSS_MIRROR + "2k_saturn_ring_alpha.png"] },
+  { name: "2k_uranus.jpg", minBytes: 40_000, urls: [SSS + "2k_uranus.jpg", SSS_MIRROR + "2k_uranus.jpg"] },
+  { name: "2k_neptune.jpg", minBytes: 100_000, urls: [SSS + "2k_neptune.jpg", SSS_MIRROR + "2k_neptune.jpg"] },
   { name: "pluto_color_mapmosaic.jpg", minBytes: 200_000, urls: [NASA_ASSETS + "pluto_color_mapmosaic.jpg"] },
 ];
 

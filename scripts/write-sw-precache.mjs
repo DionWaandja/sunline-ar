@@ -5,7 +5,9 @@
  * The per-tab code (Observatory, Camera globe, Solar System) is split into
  * separate chunks, so without this list a first offline visit to those tabs
  * fails. This script lists every file the build wrote under .next/static
- * (JavaScript, CSS, fonts) as a URL path the service worker can cache.
+ * (JavaScript, CSS, fonts), plus the generated planet textures in
+ * public/textures and the MapLibre worker in public/maplibre, as URL paths
+ * the service worker can cache.
  *
  * Run by `npm run build` in package.json.
  */
@@ -34,6 +36,23 @@ try {
   const urls = files
     .map((file) => "/_next/" + path.relative(path.join(root, ".next"), file).split(path.sep).join("/"))
     .sort();
+  for (const [dir, prefix, extensions] of [
+    ["textures", "/textures/", new Set([".jpg", ".png"])],
+    ["maplibre", "/maplibre/", new Set([".mjs", ".js"])],
+  ]) {
+    const full = path.join(root, "public", dir);
+    let entries = [];
+    try {
+      entries = await readdir(full, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isFile() && extensions.has(path.extname(entry.name))) {
+        urls.push(prefix + entry.name);
+      }
+    }
+  }
   await mkdir(path.dirname(outFile), { recursive: true });
   await writeFile(outFile, JSON.stringify(urls));
   console.log(`sw-precache.json: ${urls.length} files`);

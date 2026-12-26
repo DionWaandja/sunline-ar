@@ -17,7 +17,7 @@
  *    so map areas that were viewed once stay available offline in a canyon.
  */
 
-const VERSION = "sunline-ar-v10";
+const VERSION = "sunline-ar-v11";
 /** Map tiles that were viewed once. Kept when the app version changes. */
 const TILE_CACHE = "sunline-tiles-v1";
 const MAX_TILES = 400;
@@ -79,7 +79,11 @@ async function precacheBuildAssets(cache) {
     await cache.put(manifestUrl, response.clone());
     const list = await response.json();
     if (!Array.isArray(list)) return;
-    const urls = list.filter((url) => typeof url === "string" && url.startsWith("/_next/static/"));
+    const urls = list.filter(
+      (url) =>
+        typeof url === "string" &&
+        (url.startsWith("/_next/static/") || url.startsWith("/textures/") || url.startsWith("/maplibre/"))
+    );
     // Six at a time, so the page keeps its share of the network while installing.
     for (let i = 0; i < urls.length; i += 6) {
       await Promise.all(urls.slice(i, i + 6).map((url) => fetchAndCache(cache, url)));
