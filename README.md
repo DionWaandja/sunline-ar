@@ -88,6 +88,29 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
     body in the Solar System, or the Sun/Moon tile in the Camera dock. The Camera turns its
     calculated view to the Sun or Moon when one of those was picked; the Solar System selects the
     picked body. Camera picks are of calculated positions only, never a detection in the picture.
+- **Accuracy test suite and tolerance report (Stage 8)** — the one central engine is now measured
+  against independent published references, and every check states its tolerance.
+  - **References** — USNO Astronomical Applications API (almanac declination, GHA, altitude,
+    azimuth, parallax, refraction, rise/set/transit, for London, Sydney, New York, Windhoek in
+    Namibia and Tromsø), NASA/JPL Horizons DE441 (planet, Pluto and Moon vectors, apparent RA/Dec,
+    illumination, angular size, distance at two instants), NOAA/NCEI official WMM2025 test values,
+    and exact spherical geometry. References were fetched on 2026-12-26 by
+    `scripts/fetch-accuracy-refs.mjs` and stored with their source URLs and queries in
+    `lib/accuracyRefs.json`. No reference value is typed by hand.
+  - **Checks** — 63 measurements in `lib/accuracy.ts` (tolerance table, measurements, known
+    limits). `tests/accuracy.test.ts` prints the measured worst error next to the tolerance and
+    fails when an error is outside it. `npm run accuracy` prints the same summary table.
+  - **On `/debug`** — a new "Engine accuracy (tolerance report)" section shows every check with
+    its worst error, tolerance and pass/fail, computed on the device from `lib/accuracy.ts`.
+  - **Report** — `docs/ACCURACY.md` gives the references, exact queries, the full table and the
+    known limits (refraction near the horizon, lunar parallax, outer planets and Pluto, time
+    zones and leap seconds, WMM2025 validity and real compass error, terminator near the
+    equinox).
+  - **One engine, every screen** — Home, Observatory, Camera AR, 3D Globe, Solar System and
+    `/debug` all take their Sun, Moon, planet, subsolar and sublunar values from the central
+    engine modules. Raw SunCalc stays only on `/debug` as a comparison. The accuracy work found
+    and fixed one engine error: the globe's sublunar point used a surface observer at 0°N 0°E
+    instead of the Earth's centre, which moved the Moon's overhead point by up to ~1°.
 - **3D globe (Stage 7)** — the **Camera** tab now opens on a MapLibre GL 3D globe
   (`projection: { type: 'globe' }`), with a view switcher **3D Globe | AR Camera** above the dock.
   - **Map** — dark grey base tiles (Esri, no key), scroll or pinch to zoom to the cursor, drag to
@@ -242,7 +265,12 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
 
 ## Tests
 
-`npm test` runs 71 unit tests with Node's built-in test runner:
+`npm test` runs 80 unit tests with Node's built-in test runner:
+
+- `tests/accuracy.test.ts` — the accuracy suite: 63 checks against USNO, JPL Horizons (DE441),
+  the official WMM2025 test values and known geometry, each with a stated tolerance. Every check
+  prints its measured error and fails when the error is outside the tolerance. `npm run accuracy`
+  prints the same summary table. Full report: `docs/ACCURACY.md`.
 
 - `tests/geomag.test.ts` — WMM2025 declination against the official NOAA WMM2025 test values,
   sign checks for London, Sydney and New York, date clamping.
@@ -324,7 +352,12 @@ Reference values are written as constants in the tests with their source in the 
 - `components/BottomDock.tsx` — camera readout and controls (hour windows, calculated note, step
   and jump buttons, compass check entry, declination line).
 - `components/LaunchOverlay.tsx` — camera launch screen, manual coordinates (lat, lon, altitude).
-- `components/DebugPanel.tsx`, `app/debug/page.tsx` — verification page.
+- `components/DebugPanel.tsx`, `app/debug/page.tsx` — verification page, including the engine
+  accuracy table.
+- `lib/accuracy.ts` — accuracy measurements, tolerance table and known limits;
+  `lib/accuracyRefs.json` — fetched reference values with source URLs and queries;
+  `scripts/fetch-accuracy-refs.mjs` — refreshes the references; `scripts/accuracy-summary.mjs` —
+  `npm run accuracy`; `docs/ACCURACY.md` — the tolerance report.
 - `app/icons/[name]/route.ts` + `lib/icon-art.ts` — app icons drawn in code and rendered to PNG at
   build time, so the repository holds no binary files.
 
