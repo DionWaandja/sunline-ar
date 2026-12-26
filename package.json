@@ -10,7 +10,7 @@
     "start": "next start",
     "textures": "node scripts/fetch-textures.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "TZ=UTC node --test tests/astro.test.ts tests/geomag.test.ts tests/observatory.test.ts tests/compass.test.ts"
+    "test": "TZ=UTC node --test tests/astro.test.ts tests/geomag.test.ts tests/observatory.test.ts tests/compass.test.ts tests/solar.test.ts"
   },
   "dependencies": {
     "astronomy-engine": "2.1.19",

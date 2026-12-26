@@ -1,15 +1,21 @@
 /*
- * Downloads the public-domain Earth textures used by the Observatory into
- * public/textures/ before a build. The files are not kept in the repository,
- * so they are fetched at build time and served from the app's own origin
- * (and cached by the service worker for offline use).
+ * Downloads the surface texture maps used by the Observatory and the Solar
+ * System screen into public/textures/ before a build. The files are not kept
+ * in the repository; they are fetched at build time, served from the app's own
+ * origin, and cached by the service worker for offline use.
  *
- * Source: NASA Visible Earth (Blue Marble: Next Generation, and Earth at
- * Night), as distributed with the three.js examples (MIT repository).
- * NASA imagery is public domain.
+ * Sources (all free to use, credited in the app's help sheet and README):
+ *  - Earth day / night / clouds: NASA Visible Earth (Blue Marble), as
+ *    distributed with the three.js examples (MIT repository). Public domain.
+ *  - Mercury, Venus, Moon, Mars, Jupiter, Saturn, Saturn's rings, Uranus,
+ *    Neptune: Solar System Scope (https://www.solarsystemscope.com/textures/),
+ *    CC BY 4.0, mosaics based on NASA imagery.
+ *  - Pluto: NASA/JHUAPL/SwRI New Horizons global colour mosaic
+ *    (science.nasa.gov, public domain).
  *
  * The script is safe to run again: existing files that look complete are kept.
- * If the download fails but older files are present, the build continues.
+ * If a download fails, the screen falls back to a plain colour for that body
+ * and the build continues.
  */
 
 import { createWriteStream } from "node:fs";
@@ -20,15 +26,30 @@ import path from "node:path";
 
 const OUT_DIR = path.join(process.cwd(), "public", "textures");
 
-const SOURCES = [
+const THREE_BASES = [
   "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/planets/",
   "https://cdn.jsdelivr.net/gh/mrdoob/three.js@dev/examples/textures/planets/",
 ];
+const SSS = "https://www.solarsystemscope.com/textures/download/";
+const NASA_ASSETS = "https://assets.science.nasa.gov/content/dam/science/psd/solar/2023/09/p/l/";
 
+/* name = file saved in public/textures/, urls = sources tried in order */
 const FILES = [
-  { name: "earth_atmos_2048.jpg", minBytes: 300_000 },
-  { name: "earth_lights_2048.png", minBytes: 200_000 },
-  { name: "earth_clouds_1024.png", minBytes: 100_000 },
+  // Observatory (Earth)
+  { name: "earth_atmos_2048.jpg", minBytes: 300_000, urls: THREE_BASES.map((b) => b + "earth_atmos_2048.jpg") },
+  { name: "earth_lights_2048.png", minBytes: 200_000, urls: THREE_BASES.map((b) => b + "earth_lights_2048.png") },
+  { name: "earth_clouds_1024.png", minBytes: 100_000, urls: THREE_BASES.map((b) => b + "earth_clouds_1024.png") },
+  // Solar System
+  { name: "2k_mercury.jpg", minBytes: 400_000, urls: [SSS + "2k_mercury.jpg"] },
+  { name: "2k_venus_surface.jpg", minBytes: 400_000, urls: [SSS + "2k_venus_surface.jpg"] },
+  { name: "2k_moon.jpg", minBytes: 400_000, urls: [SSS + "2k_moon.jpg"] },
+  { name: "2k_mars.jpg", minBytes: 400_000, urls: [SSS + "2k_mars.jpg"] },
+  { name: "2k_jupiter.jpg", minBytes: 300_000, urls: [SSS + "2k_jupiter.jpg"] },
+  { name: "2k_saturn.jpg", minBytes: 100_000, urls: [SSS + "2k_saturn.jpg"] },
+  { name: "2k_saturn_ring_alpha.png", minBytes: 5_000, urls: [SSS + "2k_saturn_ring_alpha.png"] },
+  { name: "2k_uranus.jpg", minBytes: 40_000, urls: [SSS + "2k_uranus.jpg"] },
+  { name: "2k_neptune.jpg", minBytes: 100_000, urls: [SSS + "2k_neptune.jpg"] },
+  { name: "pluto_color_mapmosaic.jpg", minBytes: 200_000, urls: [NASA_ASSETS + "pluto_color_mapmosaic.jpg"] },
 ];
 
 async function good(name, minBytes) {
@@ -40,8 +61,8 @@ async function good(name, minBytes) {
   }
 }
 
-async function download(base, name, minBytes) {
-  const response = await fetch(base + name, { redirect: "follow" });
+async function download(url, name, minBytes) {
+  const response = await fetch(url, { redirect: "follow" });
   if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
   const temp = path.join(OUT_DIR, `${name}.part`);
   await pipeline(Readable.fromWeb(response.body), createWriteStream(temp));
@@ -59,14 +80,14 @@ async function main() {
       continue;
     }
     let ok = false;
-    for (const base of SOURCES) {
+    for (const url of file.urls) {
       try {
-        await download(base, file.name, file.minBytes);
-        console.log(`[textures] downloaded ${file.name} from ${new URL(base).host}`);
+        await download(url, file.name, file.minBytes);
+        console.log(`[textures] downloaded ${file.name} from ${new URL(url).host}`);
         ok = true;
         break;
       } catch (error) {
-        console.warn(`[textures] ${file.name} from ${new URL(base).host} failed: ${error.message}`);
+        console.warn(`[textures] ${file.name} from ${new URL(url).host} failed: ${error.message}`);
       }
     }
     if (!ok) {
@@ -75,9 +96,9 @@ async function main() {
     }
   }
   if (failed > 0) {
-    // Do not stop the build: the Observatory shows a clear message if a texture is missing,
+    // Do not stop the build: the screens show a clear fallback if a texture is missing,
     // and the rest of the app does not need the textures.
-    console.warn(`[textures] ${failed} texture(s) missing; the Observatory will report them.`);
+    console.warn(`[textures] ${failed} texture(s) missing; the affected screens will report them.`);
   }
 }
 
