@@ -11,7 +11,7 @@
  *  - Static assets: cache first, then network (and remember new files).
  */
 
-const VERSION = "sunline-ar-v3";
+const VERSION = "sunline-ar-v4";
 const SHELL = "/";
 const PAGES = ["/", "/debug"];
 const CORE_ASSETS = [
@@ -84,6 +84,7 @@ function isStaticAsset(pathname) {
   return (
     pathname.startsWith("/_next/static/") ||
     pathname.startsWith("/icons/") ||
+    pathname.startsWith("/textures/") ||
     pathname === "/manifest.webmanifest"
   );
 }
