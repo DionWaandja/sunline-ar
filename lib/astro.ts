@@ -854,3 +854,218 @@ export function formatEventTime(event: Date | null, relativeTo: Date): string {
   if (dayKey(event) === dayKey(relativeTo)) return time;
   return `${weekdayShort(event)} ${time}`;
 }
+
+/* ------------------------------------------------------------------ */
+/* Globe: subpoints, ground tracks, terminator, bearings               */
+/* ------------------------------------------------------------------ */
+
+/** A place on the Earth, no elevation. */
+export type LatLng = { latitude: number; longitude: number };
+
+export type GroundTrackPoint = LatLng & { time: Date };
+
+/** Ground track of the Sun or Moon from 12 hours before to 12 hours after an instant. */
+export type GroundTrack = {
+  /** Points up to and including the selected instant, oldest first. */
+  past: LatLng[];
+  /** Points from the selected instant onwards, oldest first. */
+  future: LatLng[];
+  /** Every sampled point with its time, oldest first. */
+  points: GroundTrackPoint[];
+};
+
+export type TrackArrow = { latitude: number; longitude: number; bearing: number };
+
+const EARTH_MEAN_RADIUS_KM = 6371.0088;
+
+/** Geocentric point where a body is straight overhead (apparent place, ephemeris). */
+function subpoint(body: CelestialBody, date: Date): LatLng {
+  const time = Astronomy.MakeTime(date);
+  const centre = new Astronomy.Observer(0, 0, 0);
+  // Apparent right ascension and declination seen from the centre of the Earth.
+  const eq = Astronomy.Equator(astronomyBody(body), time, centre, true, true);
+  const gast = Astronomy.SiderealTime(time); // Greenwich apparent sidereal time, hours
+  return { latitude: clamp(eq.dec, -90, 90), longitude: wrap180((eq.ra - gast) * 15) };
+}
+
+/** The point where the Sun is straight overhead at this instant (subsolar point). */
+export function getSubsolarPoint(date: Date): LatLng {
+  return subpoint("sun", date);
+}
+
+/** The point where the Moon is straight overhead at this instant (sublunar point). */
+export function getSublunarPoint(date: Date): LatLng {
+  return subpoint("moon", date);
+}
+
+/**
+ * Ground track of the Sun or Moon from 12 hours before to 12 hours after
+ * `selected`, sampled every `stepMinutes` (default 12 minutes).
+ */
+export function sampleGroundTrack(body: CelestialBody, selected: Date, stepMinutes = 12): GroundTrack {
+  const step = Math.max(1, Math.min(60, stepMinutes));
+  const centre = selected.getTime();
+  const past: LatLng[] = [];
+  const future: LatLng[] = [];
+  const points: GroundTrackPoint[] = [];
+  const add = (minutes: number) => {
+    const time = new Date(centre + minutes * 60_000);
+    const point = subpoint(body, time);
+    points.push({ ...point, time });
+    if (minutes <= 0) past.push(point);
+    if (minutes >= 0) future.push(point);
+  };
+  let last = -720;
+  for (let minutes = -720; minutes <= 720; minutes += step) {
+    add(minutes);
+    last = minutes;
+  }
+  if (last < 720) add(720);
+  return { past, future, points };
+}
+
+/** Initial compass bearing (0 = N, 90 = E) of the great circle from `from` to `to`. */
+export function initialBearingDeg(from: LatLng, to: LatLng): number {
+  const phi1 = from.latitude * RAD;
+  const phi2 = to.latitude * RAD;
+  const dLon = (to.longitude - from.longitude) * RAD;
+  const y = Math.sin(dLon) * Math.cos(phi2);
+  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+  return wrap360(Math.atan2(y, x) * DEG);
+}
+
+/** Great-circle distance between two places, kilometres. */
+export function greatCircleDistanceKm(from: LatLng, to: LatLng): number {
+  const phi1 = from.latitude * RAD;
+  const phi2 = to.latitude * RAD;
+  const dPhi = phi2 - phi1;
+  const dLon = (to.longitude - from.longitude) * RAD;
+  const a = Math.sin(dPhi / 2) ** 2 + Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_MEAN_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/**
+ * Split a latitude/longitude line where it crosses the antimeridian (±180°),
+ * so a line drawn on a world map never streaks across the whole map.
+ * Each crossing gets an interpolated point on ±180°; one segment ends on one
+ * side and the next segment starts on the other side.
+ */
+export function splitAtAntimeridian(points: LatLng[]): LatLng[][] {
+  const segments: LatLng[][] = [];
+  let current: LatLng[] = [];
+  for (const point of points) {
+    const previous = current.length > 0 ? current[current.length - 1] : null;
+    if (previous) {
+      const dLon = point.longitude - previous.longitude;
+      if (dLon > 180 || dLon < -180) {
+        // Westward jump (for example −170 → +170) crosses at −180; eastward crosses at +180.
+        const target = dLon > 180 ? -180 : 180;
+        const pLon = point.longitude + (dLon > 180 ? -360 : 360);
+        const ratio = clamp((target - previous.longitude) / (pLon - previous.longitude), 0, 1);
+        const lat = previous.latitude + ratio * (point.latitude - previous.latitude);
+        current.push({ latitude: lat, longitude: dLon > 180 ? -180 : 180 });
+        segments.push(current);
+        current = [{ latitude: lat, longitude: dLon > 180 ? 180 : -180 }, point];
+        continue;
+      }
+    }
+    current.push(point);
+  }
+  if (current.length > 0) segments.push(current);
+  return segments.filter((segment) => segment.length > 0);
+}
+
+/**
+ * The night side of the Earth as one closed ring of places: the terminator
+ * line from −180° to +180° longitude, closed over the pole that is in night.
+ * `stepDeg` is the longitude step, degrees.
+ */
+export function getTerminatorPolygon(date: Date, stepDeg = 2): LatLng[] {
+  const sub = getSubsolarPoint(date);
+  const lon0 = sub.longitude;
+  let tanLat = Math.tan(clamp(sub.latitude, -89.5, 89.5) * RAD);
+  // Near the equinox the terminator runs almost through the poles. A small
+  // minimum keeps the curve continuous through the pole area.
+  const MIN_TAN = 0.03;
+  if (Math.abs(tanLat) < MIN_TAN) tanLat = (tanLat < 0 ? -1 : 1) * MIN_TAN;
+  const ring: LatLng[] = [];
+  for (let lon = -180; lon <= 180; lon += stepDeg) {
+    const lat = Math.atan(-Math.cos((lon - lon0) * RAD) / tanLat) * DEG;
+    ring.push({ latitude: lat, longitude: lon });
+  }
+  const nightPole = sub.latitude > 0 ? -90 : 90;
+  ring.push({ latitude: nightPole, longitude: 180 }, { latitude: nightPole, longitude: -180 });
+  return ring;
+}
+
+/**
+ * Arrow positions along a sampled track: every `every` points, starting two
+ * points in, with the compass bearing of the path at that point.
+ */
+export function sampleTrackArrows(points: LatLng[], every = 12): TrackArrow[] {
+  const arrows: TrackArrow[] = [];
+  const step = Math.max(2, every);
+  for (let i = 2; i < points.length - 2; i += step) {
+    arrows.push({ latitude: points[i].latitude, longitude: points[i].longitude, bearing: initialBearingDeg(points[i - 1], points[i + 2]) });
+  }
+  return arrows;
+}
+
+export type GlobeBodyInfo = {
+  /** Point where the body is straight overhead. */
+  subpoint: LatLng;
+  /** Altitude and azimuth at the observer (apparent, compass degrees). */
+  altitude: number;
+  azimuth: number;
+  /** Great-circle distance and initial bearing from the observer to the subpoint. */
+  distanceKm: number;
+  bearing: number;
+  track: GroundTrack;
+  /** Track segments split at the antimeridian, ready to draw. */
+  pastSegments: LatLng[][];
+  futureSegments: LatLng[][];
+  arrows: TrackArrow[];
+};
+
+export type GlobeSnapshot = {
+  sun: GlobeBodyInfo;
+  moon: GlobeBodyInfo & { illumination: number; phaseName: string; waxing: boolean };
+  /** Night-side polygon (closed ring, split nowhere: it spans −180°…180°). */
+  terminator: LatLng[];
+};
+
+/**
+ * Everything the 3D globe draws for one instant and one observer. All values
+ * come from the same astronomy engine as the rest of the app.
+ */
+export function getGlobeSnapshot(date: Date, location: GeoPoint, stepMinutes = 12): GlobeSnapshot {
+  const sunPosition = getSunPosition(date, location);
+  const moonInfo = getMoonInfo(date, location);
+
+  const build = (body: CelestialBody, position: { altitude: number; azimuth: number }): GlobeBodyInfo => {
+    const sub = subpoint(body, date);
+    const track = sampleGroundTrack(body, date, stepMinutes);
+    return {
+      subpoint: sub,
+      altitude: position.altitude,
+      azimuth: position.azimuth,
+      distanceKm: greatCircleDistanceKm(location, sub),
+      bearing: initialBearingDeg(location, sub),
+      track,
+      pastSegments: splitAtAntimeridian(track.past),
+      futureSegments: splitAtAntimeridian(track.future),
+      arrows: sampleTrackArrows(track.points, Math.max(2, Math.round(144 / Math.max(1, stepMinutes)))),
+    };
+  };
+
+  return {
+    sun: build("sun", sunPosition),
+    moon: {
+      ...build("moon", moonInfo),
+      illumination: moonInfo.illumination,
+      phaseName: moonInfo.name,
+      waxing: moonInfo.waxing,
+    },
+    terminator: getTerminatorPolygon(date),
+  };
+}
