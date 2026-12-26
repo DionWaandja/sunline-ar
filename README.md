@@ -1,8 +1,9 @@
 # Sunline AR
 
-An offline-capable, mobile-first AR Sun & Moon camera tracker for outdoor and canyon photographers.
-Point your phone at the ridge, see the real Sun and Moon over the sky, and scrub the day to the
-exact minute the light clears the wall.
+An offline-capable, mobile-first Sun & Moon almanac and AR camera tracker for outdoor and canyon
+photographers. The Home screen shows the sky, the live solar clock, Sun and Moon positions and the
+whole day at a glance. The camera tab lets you point your phone at the ridge, see the real Sun and
+Moon over the sky, and scrub the day to the exact minute the light clears the wall.
 
 Built with Next.js (App Router), TypeScript, Tailwind CSS, `suncalc`, `astronomy-engine` and
 `@types/suncalc`. There are no accounts, no backend database and no external API calls.
@@ -11,6 +12,22 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
 
 ## Features
 
+- **Home dashboard** — a live sky backdrop drawn for the current place and time (stars, Sun and Moon
+  arcs, moon phase, horizon), a large live clock with the date, minimal Sun and Moon indicators
+  (icon, altitude, direction, moon phase), one panel with the key numbers (azimuth, altitude,
+  sunrise, sunset, moonrise, moonset, illumination, golden and blue hour), and a draggable day
+  timeline with sunrise, solar noon, sunset, moonrise, moonset, golden hour and blue hour.
+  A compact **Technical details** section holds compass calibration, manual location, GPS and the
+  finer numbers (instant, time zone, magnetic declination, air pressure, moon parallax and
+  distance, position accuracy) plus the link to `/debug`.
+- **Startup animation** — on every cold start a galaxy of light points and dust drifts inward and
+  forms the SUNLINE mark with a gold ring and flare (about 2.7 s, canvas). It cannot be skipped:
+  taps are ignored. With reduced motion a shorter, calmer version plays (about 1.4 s).
+- **Navigation** — four tabs: **Home**, **Observatory**, **Camera**, **Solar System**. Home and
+  Camera work today. Observatory and Solar System say plainly that they are coming next.
+- **Design** — deep midnight black, navy and charcoal surfaces, solar gold and lunar silver
+  accents, amber only for live status. Manrope for UI text and Cormorant Garamond for display
+  numerals, self-hosted by Next.js (offline safe).
 - **AR camera view** — rear camera video behind a transparent canvas overlay.
 - **Sun & Moon overlays** — apparent positions (azimuth and altitude), a Moon icon that shows the real
   illumination phase, a 0° horizon line with N / E / S / W ticks, and 15-minute daily trajectory arcs
@@ -36,7 +53,8 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
 - **Red Night-Vision Mode** — tints the HUD, the canvas and the camera feed red.
 - **Works offline** — web app manifest, service worker and a cached app shell (including `/debug`).
   After the first load the app opens with no signal. The last position and its accuracy are cached
-  for offline starts.
+  for offline starts. The service worker is registered by the app shell, so the Home screen alone
+  is enough to fill the cache.
 - **Desktop testing** — with no orientation sensors, drag the sky to pan and tilt. A mouse or touch
   drag also nudges the view when a compass is active.
 
@@ -74,6 +92,10 @@ Camera, motion sensors and geolocation need a secure context: `https://` or `loc
 - **Time** — `instantFromLocalDay(day, minutes)` turns the date picker and slider into one absolute
   `Date`; live mode uses `new Date(now)` each second. Every calculation (icons, arcs, rise/set,
   verification page) uses that instant.
+- **Day timeline** — for the local calendar day, sunrise/sunset and moonrise/moonset are the next
+  events after local midnight that fall inside the day; solar noon is the Sun's upper transit from
+  `astronomy-engine`; golden hour is Sun apparent altitude −4°…+6°, blue hour −6°…−4°, with
+  crossings found by a 10-minute scan and bisection (`lib/day.ts`).
 - **Rise & set** — searched with the same ephemeris as the icons: the standard horizon test (upper
   limb at the apparent horizon, 34′ refraction and the body radius included, horizon dip for a high
   observer).
@@ -99,14 +121,24 @@ Reference values are written as constants in the tests with their source in the 
 
 ## App structure
 
+- `app/page.tsx` — renders the app shell.
+- `app/layout.tsx` — fonts (Manrope, Cormorant Garamond), metadata, CSS layers
+  (`globals.css`, `extra.css`, `premium.css`).
+- `app/premium.css` — the current design system for all screens.
+- `components/SunlineApp.tsx` — four-tab shell, startup gate, service worker registration.
+- `components/SplashIntro.tsx` — galaxy startup animation.
+- `components/HomeDashboard.tsx` — Home screen; `SkyBackdrop.tsx` (sky canvas),
+  `DayTimeline.tsx` (draggable day timeline), `MoonGlyph.tsx` (moon phase icon).
+- `components/ComingSoon.tsx` — honest placeholder screens for Observatory and Solar System.
+- `lib/day.ts` — day timeline: rise/set events of the local day, golden and blue hour, solar noon.
 - `lib/astro.ts` — Sun/Moon positions with corrections, rise/set, trajectory sampling, smoothing,
   projection, orientation → view, time and text helpers.
 - `lib/geomag.ts` — WMM2025 magnetic declination.
 - `lib/config.ts` — defaults, limits, storage keys, validation helpers.
 - `components/ArCanvas.tsx` — canvas draw loop, sensors, drag, heading reporting.
-- `components/ArTracker.tsx` — state machine, start flow, time, location, settings, service worker.
-- `components/BottomDock.tsx` — readout and all controls.
-- `components/LaunchOverlay.tsx` — launch screen, manual coordinates (lat, lon, altitude).
+- `components/ArTracker.tsx` — camera tab state machine, start flow, time, location, settings.
+- `components/BottomDock.tsx` — camera readout and controls.
+- `components/LaunchOverlay.tsx` — camera launch screen, manual coordinates (lat, lon, altitude).
 - `components/DebugPanel.tsx`, `app/debug/page.tsx` — verification page.
 - `app/icons/[name]/route.ts` + `lib/icon-art.ts` — app icons drawn in code and rendered to PNG at
   build time, so the repository holds no binary files.
@@ -114,9 +146,11 @@ Reference values are written as constants in the tests with their source in the 
 ## Install on a phone (Android / iOS)
 
 1. Open https://sunline-ar.vercel.app in Chrome (Android) or Safari (iOS). HTTPS is required.
-2. Tap **Start AR Camera** and allow camera, location and motion access.
-3. Android Chrome: menu → **Add to Home screen** / **Install app**. iOS Safari: Share → **Add to Home Screen**.
-4. Open Sunline AR from the home screen once while online so the offline cache fills.
+2. Wait for the SUNLINE opening animation to finish (it cannot be skipped).
+3. For the camera: open the **Camera** tab, tap **Start AR Camera** and allow camera, location and
+   motion access.
+4. Android Chrome: menu → **Add to Home screen** / **Install app**. iOS Safari: Share → **Add to Home Screen**.
+5. Open Sunline AR from the home screen once while online so the offline cache fills.
 
 ### Check the alignment on site
 
