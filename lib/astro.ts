@@ -513,6 +513,21 @@ export function getNextMoonEvents(after: Date, location: GeoPoint): RiseSet {
   return getNextEvents(after, location, "moon");
 }
 
+/**
+ * The next upper transit of the Sun (local apparent noon: the Sun crosses the
+ * observer's meridian) after `after`. Uses the same ephemeris as the positions.
+ * Returns null when no transit is found within the search window.
+ */
+export function getNextSolarNoon(after: Date, location: GeoPoint): Date | null {
+  try {
+    const observer = toObserver(location);
+    const event = Astronomy.SearchHourAngle(Astronomy.Body.Sun, observer, 0, Astronomy.MakeTime(after), 1);
+    return event ? event.time.date : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Daily trajectory sampling                                           */
 /* ------------------------------------------------------------------ */
@@ -881,11 +896,13 @@ const EARTH_MEAN_RADIUS_KM = 6371.0088;
 /** Geocentric point where a body is straight overhead (apparent place, ephemeris). */
 function subpoint(body: CelestialBody, date: Date): LatLng {
   const time = Astronomy.MakeTime(date);
-  const centre = new Astronomy.Observer(0, 0, 0);
-  // Apparent right ascension and declination seen from the centre of the Earth.
-  const eq = Astronomy.Equator(astronomyBody(body), time, centre, true, true);
+  // Geocentric apparent place: J2000 GeoVector (light-time and aberration) turned into the equator of date.
+  // Do NOT use Equator() with Observer(0, 0, 0) here: that is a site on the Earth's surface at 0°N 0°E,
+  // so the Moon would be shifted by its parallax (up to ~1°).
+  const geoVec = Astronomy.RotateVector(Astronomy.Rotation_EQJ_EQD(time), Astronomy.GeoVector(astronomyBody(body), time, true));
+  const eq = Astronomy.EquatorFromVector(geoVec);
   const gast = Astronomy.SiderealTime(time); // Greenwich apparent sidereal time, hours
-  return { latitude: clamp(eq.dec, -90, 90), longitude: wrap180((eq.ra - gast) * 15) };
+  return { latitude: clamp(eq.dec, -90, 90), longitude: wrap180(eq.ra * 15 - gast * 15) };
 }
 
 /** The point where the Sun is straight overhead at this instant (subsolar point). */
@@ -896,6 +913,27 @@ export function getSubsolarPoint(date: Date): LatLng {
 /** The point where the Moon is straight overhead at this instant (sublunar point). */
 export function getSublunarPoint(date: Date): LatLng {
   return subpoint("moon", date);
+}
+
+/**
+ * Equation of time in minutes at an instant: apparent solar time at Greenwich
+ * minus mean solar time (UTC). Positive = a sundial is ahead of the clock.
+ * Uses the apparent Sun (right ascension) and Greenwich apparent sidereal time
+ * from the engine; values are within ±17 minutes through the year.
+ */
+export function getEquationOfTimeMinutes(date: Date): number {
+  const time = Astronomy.MakeTime(date);
+  // Geocentric apparent Sun: J2000 GeoVector turned into the equator of date.
+  const geoVec = Astronomy.RotateVector(Astronomy.Rotation_EQJ_EQD(time), Astronomy.GeoVector(Astronomy.Body.Sun, time, true));
+  const sun = Astronomy.EquatorFromVector(geoVec);
+  const gastDeg = Astronomy.SiderealTime(time) * 15;
+  // Greenwich hour angle of the Sun, wrapped to (−180, 180]: 0 when the Sun is on the Greenwich meridian.
+  const gha = wrap180(gastDeg - sun.ra * 15);
+  const utcMinutes = date.getUTCHours() * 60 + date.getUTCMinutes() + date.getUTCSeconds() / 60;
+  // Apparent solar time at Greenwich = 12:00 + GHA/15 h; subtract the mean solar time (UTC).
+  let eot = 720 + gha * 4 - utcMinutes;
+  eot = ((((eot + 720) % 1440) + 1440) % 1440) - 720;
+  return eot;
 }
 
 /**
