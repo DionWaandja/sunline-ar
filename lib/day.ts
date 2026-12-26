@@ -10,13 +10,12 @@
  * Blue hour:   Sun apparent altitude from −6° up to −4°.
  */
 
-import * as Astronomy from "astronomy-engine";
 import {
   getNextMoonEvents,
+  getNextSolarNoon,
   getNextSunEvents,
   getSunPosition,
   instantFromLocalDay,
-  observerElevation,
   startOfLocalDay,
   type GeoPoint,
 } from "./astro.ts";
@@ -70,15 +69,9 @@ function solarNoonOf(dayStart: Date, location: GeoPoint): Date | null {
   const dayEnd = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() + 1, 0, 0, 0, 0);
   // Start the search a little before local midnight so the transit of this day is the next one found.
   const from = new Date(dayStart.getTime() - 30 * 60_000);
-  try {
-    const observer = new Astronomy.Observer(location.latitude, location.longitude, observerElevation(location));
-    const event = Astronomy.SearchHourAngle(Astronomy.Body.Sun, observer, 0, Astronomy.MakeTime(from), 1);
-    const time = event ? event.time.date : null;
-    if (!time || time.getTime() < dayStart.getTime() || time.getTime() >= dayEnd.getTime()) return null;
-    return time;
-  } catch {
-    return null;
-  }
+  const time = getNextSolarNoon(from, location);
+  if (!time || time.getTime() < dayStart.getTime() || time.getTime() >= dayEnd.getTime()) return null;
+  return time;
 }
 
 /** Wall-clock minutes where the Sun's apparent altitude crosses `threshold`. */
