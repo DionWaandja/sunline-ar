@@ -1,0 +1,725 @@
+/*
+ * Sunline — Camera screen (Stage 3).
+ * Loaded last (see app/layout.tsx). Adds the sensor health strip, the
+ * calculated-position labels, golden/blue hour readout, time steps and jumps,
+ * and the compass check / help sheets. Colours come from the tracker tokens in
+ * globals.css and premium.css, so Red Night turns everything red.
+ */
+
+.tracker {
+  --ok-ink: #7fd6a4;
+  --warn-ink: #ffbf6b;
+  --blue-hour: #8fb4ff;
+}
+
+.tracker[data-night="true"] {
+  --ok-ink: #ff8070;
+  --warn-ink: #ffb8a0;
+  --blue-hour: #ff6a5a;
+}
+
+/* ---------- Top strip: row of chips, badge, help, sensor health ---------- */
+
+.tracker .top-strip {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.calc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--pill-live-border);
+  background: var(--chip-bg);
+  color: var(--pill-live-ink);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.calc-badge::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--chip-bg);
+  color: var(--ink);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.sensor-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.sensor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 25px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--chip-bg);
+  color: var(--ink-2);
+  font-size: 9.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.sensor-chip::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+
+.sensor-chip em {
+  font-style: normal;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sensor-chip b {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.sensor-chip.is-ok::before {
+  background: var(--ok-ink);
+}
+
+.sensor-chip.is-warn::before {
+  background: var(--warn-ink);
+}
+
+.sensor-chip.is-warn b {
+  color: var(--warn-ink);
+}
+
+.sensor-chip.is-off::before {
+  background: var(--muted);
+}
+
+.sensor-btn {
+  pointer-events: auto;
+  min-height: 25px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--pill-live-border);
+  background: var(--pill-live-bg);
+  color: var(--pill-live-ink);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* ---------- Readout: hour bands and the calculated note ---------- */
+
+.tracker .readout {
+  grid-template-areas:
+    "time time"
+    "sun moon"
+    "hours hours"
+    "calc calc"
+    "meta meta";
+  gap: 6px 12px;
+}
+
+.hour-row {
+  grid-area: hours;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+}
+
+.hour-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hour-chip i {
+  width: 13px;
+  height: 4px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.hour-chip.is-golden i {
+  background: var(--sun);
+}
+
+.hour-chip.is-blue i {
+  background: var(--blue-hour);
+}
+
+.hour-chip em {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.hour-chip b {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.calc-line {
+  grid-area: calc;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.calc-mini {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--pill-live-border);
+  background: var(--pill-live-bg);
+  color: var(--pill-live-ink);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* ---------- Time steps and jumps ---------- */
+
+.travel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  margin-top: 5px;
+}
+
+.step-row,
+.jump-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.row-label {
+  flex: none;
+  width: 36px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  line-height: 1.15;
+  color: var(--muted);
+}
+
+.chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 4px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--panel-bg);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.chip-btn:active {
+  background: var(--pill-live-bg);
+}
+
+.chip-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.chip-btn.is-jump {
+  flex-direction: column;
+  gap: 0;
+  padding: 3px 2px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.25;
+  color: var(--muted);
+}
+
+.chip-btn.is-jump b {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--ink);
+}
+
+/* ---------- Calibrate panel: compass check ---------- */
+
+.compass-check-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--pill-live-border);
+  background: var(--pill-live-bg);
+  color: var(--pill-live-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.compass-check-btn > span:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.compass-check-btn b {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.compass-check-btn em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.decl-line {
+  margin-top: 9px;
+  margin-bottom: 10px;
+}
+
+.decl-line b {
+  color: var(--ink);
+}
+
+/* ---------- Sheets: compass check and help ---------- */
+
+.sheet-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: rgba(2, 4, 8, 0.62);
+  cursor: pointer;
+}
+
+.tracker[data-night="true"] .sheet-backdrop {
+  background: rgba(10, 1, 1, 0.72);
+}
+
+.sheet {
+  position: relative;
+  z-index: 1;
+  width: min(560px, 100%);
+  max-height: 88%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  background: var(--dock-bg);
+  color: var(--ink);
+  box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(20px) saturate(1.1);
+  -webkit-backdrop-filter: blur(20px) saturate(1.1);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.sheet-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+}
+
+.sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel-bg);
+  color: var(--ink);
+}
+
+.sheet-lead {
+  margin: 4px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.sheet-text {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.sheet-note {
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.sheet-note.is-warn {
+  color: var(--warn-ink);
+}
+
+.sheet-steps {
+  margin: 2px 0 8px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.sheet-section {
+  margin-top: 11px;
+}
+
+.sheet-section h3 {
+  margin: 0 0 3px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pill-live-ink);
+}
+
+.sheet-section p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.btn-sheet-primary,
+.btn-sheet-ghost {
+  flex: 1 1 0;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 13px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.btn-sheet-primary {
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn-sheet-ghost {
+  border: 1px solid var(--line-strong);
+  background: var(--panel-bg);
+  color: var(--ink);
+}
+
+/* ---------- Figure-of-eight guide ---------- */
+
+.fig8 {
+  position: relative;
+  height: 60px;
+  margin: 2px 0 6px;
+  color: var(--accent);
+  overflow: hidden;
+}
+
+.fig8-path {
+  display: block;
+  width: 100%;
+  height: 60px;
+  opacity: 0.7;
+}
+
+.fig8-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  opacity: 0.4;
+}
+
+.fig8.is-active .fig8-dot {
+  opacity: 1;
+  animation: fig8Move 2.4s linear infinite;
+}
+
+@keyframes fig8Move {
+  0% {
+    transform: translate(0, 0);
+  }
+  12.5% {
+    transform: translate(34px, -13px);
+  }
+  25% {
+    transform: translate(0, 0);
+  }
+  37.5% {
+    transform: translate(-34px, 13px);
+  }
+  50% {
+    transform: translate(0, 0);
+  }
+  62.5% {
+    transform: translate(34px, 13px);
+  }
+  75% {
+    transform: translate(0, 0);
+  }
+  87.5% {
+    transform: translate(-34px, -13px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+.check-meter {
+  margin-top: 2px;
+}
+
+.check-text {
+  margin: 0 0 6px;
+  min-height: 2.9em;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.check-text.is-good {
+  color: var(--ok-ink);
+}
+
+.check-text.is-fair,
+.check-text.is-poor {
+  color: var(--warn-ink);
+}
+
+.check-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.check-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s linear;
+}
+
+/* ---------- Wide layouts (tablet, landscape phone, desktop) ---------- */
+
+@media (min-width: 760px), (orientation: landscape) and (max-height: 560px) {
+  .tracker .readout {
+    grid-template-areas:
+      "time time sun moon"
+      "hours hours calc calc"
+      "meta meta meta meta";
+  }
+
+  .travel {
+    flex-wrap: nowrap;
+  }
+
+  .step-row {
+    flex: 0 0 auto;
+  }
+
+  .step-row .chip-btn {
+    flex: 0 0 auto;
+    padding: 0 13px;
+  }
+
+  .jump-row {
+    flex: 1 1 auto;
+  }
+
+  .row-label {
+    width: auto;
+    flex: 0 0 auto;
+  }
+
+  .sheet {
+    border-radius: 20px 20px 0 0;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  /* A short landscape screen has no room for sky and dock at the same time:
+     keep the sensor strip pinned at the top and let the dock fill the rest
+     and scroll inside itself. */
+  .tracker .dock {
+    top: 84px;
+    max-height: none;
+    border-radius: 18px 18px 0 0;
+  }
+
+  .scrub-ticks,
+  .tracker .gesture-hint {
+    display: none;
+  }
+
+  .sheet {
+    max-height: 94%;
+  }
+
+  .fig8 {
+    height: 44px;
+  }
+
+  .fig8-path {
+    height: 44px;
+  }
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .fig8.is-active .fig8-dot {
+    animation: none;
+  }
+
+  .check-bar i {
+    transition: none;
+  }
+
+  .chip-btn,
+  .sensor-btn,
+  .help-btn,
+  .compass-check-btn,
+  .btn-sheet-primary,
+  .btn-sheet-ghost {
+    transition: none;
+  }
+}
