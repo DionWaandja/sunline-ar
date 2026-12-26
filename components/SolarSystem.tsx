@@ -4,7 +4,8 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AU_KM, distanceFactor, formatDec, formatRa, formatDistance, sizeFactor, solarSnapshot, type ScaleMode } from "@/lib/solar";
 import { SOLAR_FACTS, SOLAR_ORDER, type SolarBodyId } from "@/lib/solarFacts";
-import { nowSharedTime, resolveSelectedDate, setSharedTimeInstant, useSharedTime } from "@/lib/sharedTime";
+import { pickSharedBody, useSharedFocus } from "@/lib/sharedFocus";
+import { nowSharedTime, resolveSelectedDate, setSharedTimeInstant, toggleSharedPlay, useSharedTime } from "@/lib/sharedTime";
 import SolarHelp from "./SolarHelp";
 import type { SolarSceneStatus, ViewCommand } from "./solar/SolarScene";
 
@@ -12,7 +13,6 @@ import type { SolarSceneStatus, ViewCommand } from "./solar/SolarScene";
 const SolarScene = dynamic(() => import("./solar/SolarScene"), { ssr: false });
 
 const DAY_MS = 86_400_000;
-const PLAY_TICK_MS = 600;
 const LOW_QUALITY_KEY = "sunline.solar.lowQuality.v1";
 const HINT_KEY = "sunline.solar.hint.v1";
 
@@ -107,8 +107,11 @@ function periodLabel(days: number, isMoon: boolean): string {
 export default function SolarSystem() {
   const sharedTime = useSharedTime();
   const live = sharedTime.live;
+  const playDir = sharedTime.play;
+  /* The picked body is shared with Home, the Observatory and the Camera. */
+  const focus = useSharedFocus();
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [selected, setSelected] = useState<SolarBodyId | null>("sun");
+  const [selected, setSelected] = useState<SolarBodyId | null>(() => focus.body ?? "sun");
   const [scale, setScale] = useState<ScaleMode>("readable");
   const [lowQuality, setLowQuality] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -117,7 +120,6 @@ export default function SolarSystem() {
   const [command, setCommand] = useState<{ id: number; kind: ViewCommand } | null>(null);
   const [showHint, setShowHint] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
-  const [playDir, setPlayDir] = useState<0 | 1 | -1>(0);
 
   /* ---------- Live clock while in live mode ---------- */
   useEffect(() => {
@@ -166,25 +168,15 @@ export default function SolarSystem() {
   /* ---------- Engine positions for the chosen instant (UTC internally) ---------- */
   const snapshot = useMemo(() => solarSnapshot(instantMs), [instantMs]);
 
-  /* ---------- Play: advance or reverse the shared time ---------- */
-  useEffect(() => {
-    if (playDir === 0) return;
-    const id = window.setInterval(() => {
-      setSharedTimeInstant(new Date(instantRef.current + playDir * DAY_MS));
-    }, PLAY_TICK_MS);
-    return () => window.clearInterval(id);
-  }, [playDir]);
-
-  /* Stop playing if this screen is left. */
-  useEffect(() => () => setPlayDir(0), []);
-
+  /*
+   * Play lives in the shared time store: time keeps moving when another screen
+   * opens, and this screen shows the on state when it comes back.
+   */
   const stepDays = useCallback((days: number) => {
-    setPlayDir(0);
     setSharedTimeInstant(new Date(instantRef.current + days * DAY_MS));
   }, []);
 
   const handleNow = useCallback(() => {
-    setPlayDir(0);
     setNowMs(Date.now());
     nowSharedTime();
   }, []);
@@ -192,14 +184,16 @@ export default function SolarSystem() {
   const handleWhen = useCallback((value: string) => {
     const next = fromLocalInput(value);
     if (!next) return;
-    setPlayDir(0);
     setSharedTimeInstant(next);
   }, []);
 
-  const togglePlay = useCallback((dir: 1 | -1) => {
-    dismissHint();
-    setPlayDir((current) => (current === dir ? 0 : dir));
-  }, [dismissHint]);
+  const togglePlay = useCallback(
+    (dir: 1 | -1) => {
+      dismissHint();
+      toggleSharedPlay(dir);
+    },
+    [dismissHint],
+  );
 
   /* ---------- View commands and selection ---------- */
   const runCommand = useCallback((kind: ViewCommand) => {
@@ -209,13 +203,21 @@ export default function SolarSystem() {
   const selectBody = useCallback(
     (id: SolarBodyId) => {
       setSelected(id);
+      pickSharedBody(id);
       dismissHint();
     },
     [dismissHint],
   );
 
+  /* A body picked on another screen (Home, the Observatory or the Camera) selects it here too. */
+  useEffect(() => {
+    if (focus.seq === 0 || !focus.body) return;
+    setSelected(focus.body);
+  }, [focus.seq, focus.body]);
+
   const returnToEarth = useCallback(() => {
     setSelected("earth");
+    pickSharedBody("earth");
     runCommand("earth");
     dismissHint();
   }, [runCommand, dismissHint]);
