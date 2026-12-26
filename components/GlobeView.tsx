@@ -378,8 +378,10 @@ export default function GlobeView({ selected, clockText, location, topInset, bot
     (async () => {
       try {
         // maplibre-gl v6 has named exports only (no default export).
-        const { Map: MapLibreMap, Marker: MapLibreMarker } = await import("maplibre-gl");
+        const { Map: MapLibreMap, Marker: MapLibreMarker, setWorkerUrl } = await import("maplibre-gl");
         if (cancelled) return;
+        /* The worker file is copied to public/maplibre/ before the build (scripts/copy-maplibre-worker.mjs). */
+        setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
         libRef.current = { Marker: MapLibreMarker } as unknown as typeof libRef.current;
         const map = new MapLibreMap({
           container,
