@@ -27,6 +27,8 @@ import {
 } from "@/lib/astro";
 import { getDayTimeline, timelineClock, timelineRange } from "@/lib/day";
 import { nowSharedTime, resolveSelectedDate, scrubSharedTime, useSharedTime } from "@/lib/sharedTime";
+import { pickSharedBody, useSharedFocus } from "@/lib/sharedFocus";
+import { setSharedLocation, useSharedLocation, type SharedLocation } from "@/lib/sharedLocation";
 import {
   CALIBRATION_MAX,
   CALIBRATION_MIN,
@@ -52,7 +54,7 @@ type Props = {
   onOpenCamera: () => void;
 };
 
-type LocationState = { point: GeoPoint; source: LocationSource; accuracy: number | null };
+type LocationState = SharedLocation;
 
 const LONG_DATE = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
@@ -79,48 +81,6 @@ function coordinateLabel(point: GeoPoint): string {
 
 function isLocationSource(value: unknown): value is LocationSource {
   return value === "gps" || value === "cached" || value === "manual" || value === "default";
-}
-
-function readStoredLocation(): LocationState | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.location);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isGeoPoint(parsed)) return null;
-    const record = parsed as Record<string, unknown>;
-    const accuracy =
-      typeof record.accuracy === "number" && Number.isFinite(record.accuracy) && record.accuracy > 0 ? record.accuracy : null;
-    const point: GeoPoint = {
-      latitude: parsed.latitude,
-      longitude: parsed.longitude,
-      elevation: observerElevation(parsed),
-    };
-    const source: LocationSource = isLocationSource(record.source)
-      ? record.source
-      : accuracy !== null
-        ? "gps"
-        : "manual";
-    return { point, source, accuracy };
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredLocation(state: LocationState): void {
-  try {
-    window.localStorage.setItem(
-      STORAGE_KEYS.location,
-      JSON.stringify({
-        latitude: state.point.latitude,
-        longitude: state.point.longitude,
-        elevation: observerElevation(state.point),
-        accuracy: state.accuracy,
-        source: state.source,
-      }),
-    );
-  } catch {
-    /* storage can be blocked (private mode) — the app still works */
-  }
 }
 
 function getGpsOnce(timeoutMs = 9000): Promise<{ point: GeoPoint; accuracy: number | null } | null> {
@@ -190,10 +150,14 @@ function CameraGlyph() {
 }
 
 export default function HomeDashboard({ onOpenCamera }: Props) {
-  /* ---------- Time (shared with the Observatory) ---------- */
+  /* ---------- Time (shared with every screen) ---------- */
   const sharedTime = useSharedTime();
   const live = sharedTime.live;
   const [nowMs, setNowMs] = useState(() => Date.now());
+  /* ---------- Picked body (shared with the Camera, Observatory and Solar System) ---------- */
+  const focus = useSharedFocus();
+  const pickedSun = focus.body === "sun";
+  const pickedMoon = focus.body === "moon";
 
   /* ---------- Settings (shared with the camera through localStorage) ---------- */
   const [nightMode, setNightMode] = useState(false);
@@ -201,12 +165,8 @@ export default function HomeDashboard({ onOpenCamera }: Props) {
   const [hfov, setHfov] = useState(FOV_DEFAULT); // preserved for the camera; not shown here
   const [settingsReady, setSettingsReady] = useState(false);
 
-  /* ---------- Location ---------- */
-  const [locationState, setLocationState] = useState<LocationState>({
-    point: DEFAULT_LOCATION,
-    source: "default",
-    accuracy: null,
-  });
+  /* ---------- Location (shared with the Observatory and the Camera) ---------- */
+  const locationState = useSharedLocation();
 
   /* ---------- Technical section ---------- */
   const [techOpen, setTechOpen] = useState(false);
@@ -237,8 +197,6 @@ export default function HomeDashboard({ onOpenCamera }: Props) {
       /* ignore unreadable storage */
     }
     setSettingsReady(true);
-    const stored = readStoredLocation();
-    if (stored) setLocationState(stored);
   }, []);
 
   /* ---------- Persist settings (same key and shape as the camera) ---------- */
@@ -331,9 +289,7 @@ export default function HomeDashboard({ onOpenCamera }: Props) {
 
   /* ---------- Handlers ---------- */
   const commitLocation = useCallback((point: GeoPoint, source: LocationSource, accuracy: number | null) => {
-    const next: LocationState = { point, source, accuracy };
-    setLocationState(next);
-    writeStoredLocation(next);
+    setSharedLocation(point, source, accuracy);
   }, []);
 
   const handleScrub = useCallback(
@@ -472,34 +428,48 @@ export default function HomeDashboard({ onOpenCamera }: Props) {
         </section>
 
         <section className="home-bodies" aria-label="Sun and Moon right now">
-          <article className="body-card body-sun">
-            <div className="body-card-head">
+          <button
+            type="button"
+            className={pickedSun ? "body-card body-sun is-pickable is-picked" : "body-card body-sun is-pickable"}
+            aria-pressed={pickedSun}
+            title="Pick the Sun. The Camera tab turns to it, and the Solar System selects it."
+            onClick={() => pickSharedBody("sun")}
+          >
+            <span className="body-card-head">
               <span className="body-icon is-sun" aria-hidden="true">
                 <SunGlyph />
               </span>
               <span className="body-name">Sun</span>
-            </div>
-            <div className="body-alt">{formatSignedDegrees(sun.altitude)}</div>
-            <div className="body-sub">
+            </span>
+            {pickedSun ? <span className="body-pick-tag">Picked</span> : null}
+            <span className="body-alt">{formatSignedDegrees(sun.altitude)}</span>
+            <span className="body-sub">
               <b>{cardinal16(sun.azimuth)}</b> · {formatDegrees(sun.azimuth)} azimuth
-            </div>
-          </article>
+            </span>
+          </button>
 
-          <article className="body-card body-moon">
-            <div className="body-card-head">
+          <button
+            type="button"
+            className={pickedMoon ? "body-card body-moon is-pickable is-picked" : "body-card body-moon is-pickable"}
+            aria-pressed={pickedMoon}
+            title="Pick the Moon. The Camera tab turns to it, and the Solar System selects it."
+            onClick={() => pickSharedBody("moon")}
+          >
+            <span className="body-card-head">
               <span className="body-icon is-moon" aria-hidden="true">
                 <MoonGlyph illumination={moon.illumination} waxing={moon.waxing} size={21} />
               </span>
               <span className="body-name">Moon</span>
-            </div>
-            <div className="body-alt">{formatSignedDegrees(moon.altitude)}</div>
-            <div className="body-sub">
+            </span>
+            {pickedMoon ? <span className="body-pick-tag">Picked</span> : null}
+            <span className="body-alt">{formatSignedDegrees(moon.altitude)}</span>
+            <span className="body-sub">
               <b>{cardinal16(moon.azimuth)}</b> · {formatDegrees(moon.azimuth)} azimuth
-            </div>
-            <div className="body-phase">
+            </span>
+            <span className="body-phase">
               <span className="body-illum">{Math.round(moon.illumination * 100)}%</span> {moon.name}
-            </div>
-          </article>
+            </span>
+          </button>
         </section>
 
         <section className="panel" aria-label="Key numbers for the day">
@@ -577,7 +547,7 @@ export default function HomeDashboard({ onOpenCamera }: Props) {
                 <dt>Blue hour</dt>
                 <dd>
                   {timelineRange(timeline.blueMorning)}
-                  {timeline.blueEvening ? ` · ${timelineRange(timeline.blueEvening)}` : ""}
+                  {timelineRange(timeline.blueEvening) ? ` · ${timelineRange(timeline.blueEvening)}` : ""}
                 </dd>
               </div>
             </dl>
