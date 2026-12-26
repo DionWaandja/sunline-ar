@@ -68,6 +68,12 @@ type Props = {
   onCompassSample?: (magnetic: number, pitch: number, accuracy: number | null) => void;
   /** True while the compass check sheet is open. */
   sampling?: boolean;
+  /**
+   * A body picked on another screen (or in the dock). Each new `seq` turns the
+   * view to that calculated position: the Sun or the Moon. This moves the
+   * calculated view only; it does not detect anything in the camera picture.
+   */
+  focusRequest?: { body: "sun" | "moon"; seq: number } | null;
 };
 
 /* ------------------------------------------------------------------ */
@@ -505,14 +511,17 @@ export default function ArCanvas({
   onHeading,
   onSensorHealth,
   onCompassSample,
+  focusRequest = null,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const latestRef = useRef({ sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling });
+  const latestRef = useRef({ sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling, focusRequest });
   useEffect(() => {
-    latestRef.current = { sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling };
-  }, [sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling]);
+    latestRef.current = { sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling, focusRequest };
+  }, [sun, moon, samples, markers, night, hfov, vfov, calibration, declination, insets, sampling, focusRequest]);
+  /* The last pick this drawing loop has already turned to. */
+  const appliedFocusRef = useRef({ seq: 0, initialised: false });
 
   // Compass health and figure-of-eight samples for the parent screen.
   const healthCallbackRef = useRef<Props["onSensorHealth"]>(onSensorHealth);
@@ -765,6 +774,28 @@ export default function ArCanvas({
     const sensor = sensorRef.current;
     initManualView();
 
+    /* Turn to the picked body once for each new pick (Sun or Moon, calculated). */
+    const request = props.focusRequest;
+    if (request && request.seq > 0) {
+      const applied = appliedFocusRef.current;
+      // A pick made before this canvas was first drawn is applied on the first frame too.
+      if (!applied.initialised || applied.seq !== request.seq) {
+        applied.initialised = true;
+        applied.seq = request.seq;
+        const target = request.body === "sun" ? props.sun : props.moon;
+        // Look at the body when it is near the horizon or higher; otherwise rest on the horizon.
+        const lookPitch = target.altitude > -5 ? clamp(target.altitude - 3, 0, 70) : 8;
+        if (sensor.mode === "sensor" && sensor.hasTarget) {
+          sensor.panHeading = wrap180(target.azimuth - sensor.heading - props.declination - props.calibration);
+          sensor.panPitch = clamp(lookPitch - sensor.pitch, -85, 85);
+        } else {
+          sensor.manualHeading = target.azimuth;
+          sensor.manualPitch = lookPitch;
+          sensor.manualInit = true;
+        }
+      }
+    }
+
     let baseHeading: number;
     let basePitch: number;
 
@@ -883,7 +914,8 @@ export default function ArCanvas({
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
       const { width, height, dpr } = sizeRef.current;
-      if (canvas && ctx && width > 1 && height > 1) {
+      // Do not draw while this screen is hidden (another tab is open); the view keeps its state.
+      if (canvas && ctx && width > 1 && height > 1 && canvas.offsetParent !== null) {
         drawScene(ctx, canvas, width, height, dpr, dt);
       }
       raf = window.requestAnimationFrame(frame);
