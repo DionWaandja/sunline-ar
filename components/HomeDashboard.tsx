@@ -16,9 +16,7 @@ import {
   getDeclination,
   getMoonDetails,
   getSunDetails,
-  instantFromLocalDay,
   magneticToTrueHeading,
-  minutesOfDay,
   observerElevation,
   orientationToView,
   parseDayKey,
@@ -28,6 +26,7 @@ import {
   type GeoPoint,
 } from "@/lib/astro";
 import { getDayTimeline, timelineClock, timelineRange } from "@/lib/day";
+import { nowSharedTime, resolveSelectedDate, scrubSharedTime, useSharedTime } from "@/lib/sharedTime";
 import {
   CALIBRATION_MAX,
   CALIBRATION_MIN,
@@ -39,8 +38,6 @@ import {
   FOV_MIN,
   LOW_ACCURACY_METERS,
   STORAGE_KEYS,
-  TIME_MAX,
-  TIME_MIN,
   formatAccuracy,
   isGeoPoint,
   isValidElevation,
@@ -193,10 +190,10 @@ function CameraGlyph() {
 }
 
 export default function HomeDashboard({ onOpenCamera }: Props) {
-  /* ---------- Time ---------- */
-  const [live, setLive] = useState(true);
+  /* ---------- Time (shared with the Observatory) ---------- */
+  const sharedTime = useSharedTime();
+  const live = sharedTime.live;
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [minutes, setMinutes] = useState(() => minutesOfDay(new Date()));
 
   /* ---------- Settings (shared with the camera through localStorage) ---------- */
   const [nightMode, setNightMode] = useState(false);
@@ -272,11 +269,7 @@ export default function HomeDashboard({ onOpenCamera }: Props) {
     return () => window.clearInterval(id);
   }, [live]);
 
-  const selectedDate = useMemo(() => {
-    if (live) return new Date(nowMs);
-    const today = startOfLocalDay(new Date(nowMs));
-    return instantFromLocalDay(today, clamp(minutes, TIME_MIN, TIME_MAX));
-  }, [live, nowMs, minutes]);
+  const selectedDate = useMemo(() => resolveSelectedDate(sharedTime, nowMs), [sharedTime, nowMs]);
 
   /* ---------- Astronomy (local, no network) ---------- */
   const selectedDayKey = dayKey(selectedDate);
@@ -343,16 +336,16 @@ export default function HomeDashboard({ onOpenCamera }: Props) {
     writeStoredLocation(next);
   }, []);
 
-  const handleScrub = useCallback((value: number) => {
-    setLive(false);
-    setMinutes(clamp(Math.round(value), TIME_MIN, TIME_MAX));
-  }, []);
+  const handleScrub = useCallback(
+    (value: number) => {
+      scrubSharedTime(value, selectedDate);
+    },
+    [selectedDate],
+  );
 
   const handleNow = useCallback(() => {
-    const now = new Date();
-    setNowMs(now.getTime());
-    setMinutes(minutesOfDay(now));
-    setLive(true);
+    setNowMs(Date.now());
+    nowSharedTime();
   }, []);
 
   const setCalibration = (value: number) => setCalibrationState(clamp(value, CALIBRATION_MIN, CALIBRATION_MAX));
