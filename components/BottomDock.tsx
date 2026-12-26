@@ -83,6 +83,9 @@ type Props = {
   heading: HeadingReading | null;
   /** Magnetic declination used at the observer, degrees east positive. */
   declination: number;
+  /** The picked body (shared with the other screens); the view turns to it. */
+  picked: "sun" | "moon" | null;
+  onPick: (body: "sun" | "moon") => void;
   onManualLocation: (point: GeoPoint) => void;
   onLocate: () => Promise<GeoPoint | null>;
 };
@@ -139,6 +142,8 @@ export default function BottomDock({
   locationAccuracy,
   heading,
   declination,
+  picked,
+  onPick,
   onManualLocation,
   onLocate,
 }: Props) {
@@ -264,38 +269,50 @@ export default function BottomDock({
                 </div>
               </div>
 
-              <div className="body-tile tile-sun">
-                <div className="body-head">
+              <button
+                type="button"
+                className={picked === "sun" ? "body-tile tile-sun is-picked" : "body-tile tile-sun"}
+                aria-pressed={picked === "sun"}
+                title="Pick the Sun. The view turns to its calculated position."
+                onClick={() => onPick("sun")}
+              >
+                <span className="body-head">
                   <i className="dot sun" aria-hidden="true" />
                   Sun
-                </div>
-                <div className="body-vals">
+                </span>
+                <span className="body-vals">
                   <span>
                     <em>Az</em> <b>{formatDegrees(sun.azimuth)}</b> <span className="card">{cardinal16(sun.azimuth)}</span>
                   </span>
                   <span>
                     <em>Alt</em> <b>{formatSignedDegrees(sun.altitude)}</b>
                   </span>
-                </div>
-              </div>
+                </span>
+              </button>
 
-              <div className="body-tile tile-moon">
-                <div className="body-head">
+              <button
+                type="button"
+                className={picked === "moon" ? "body-tile tile-moon is-picked" : "body-tile tile-moon"}
+                aria-pressed={picked === "moon"}
+                title="Pick the Moon. The view turns to its calculated position."
+                onClick={() => onPick("moon")}
+              >
+                <span className="body-head">
                   <i className="dot moon" aria-hidden="true" />
                   Moon
                   <span className="illum" title={`${moon.name}, ${illumPercent}% lit`}>
                     {illumPercent}%
                   </span>
-                </div>
-                <div className="body-vals">
+                </span>
+                <span className="body-vals">
                   <span>
                     <em>Az</em> <b>{formatDegrees(moon.azimuth)}</b> <span className="card">{cardinal16(moon.azimuth)}</span>
                   </span>
                   <span>
                     <em>Alt</em> <b>{formatSignedDegrees(moon.altitude)}</b>
                   </span>
-                </div>
-              </div>
+                </span>
+              </button>
 
               <div className="hour-row" aria-label="Golden hour and blue hour for the selected day, local time">
                 <span className="hour-chip is-golden">
