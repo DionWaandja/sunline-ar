@@ -7,6 +7,7 @@ import "./observatory.css";
 import "./camera.css";
 import "./solar.css";
 import "./transitions.css";
+import "./globe.css";
 
 const manrope = Manrope({
   subsets: ["latin"],
