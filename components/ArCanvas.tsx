@@ -12,8 +12,10 @@ import {
   getScreenMarker,
   lowPass,
   lowPassAngle,
+  manualViewAfterSwipe,
   orientationToView,
   projectToScreen,
+  sensorViewHeading,
   timeBasedAlpha,
   wrap180,
   wrap360,
@@ -574,8 +576,6 @@ export default function ArCanvas({
     manualHeading: 0,
     manualPitch: 10,
     manualInit: false,
-    panHeading: 0,
-    panPitch: 0,
   });
 
   const reportMode = (mode: SensorMode) => {
@@ -717,6 +717,8 @@ export default function ArCanvas({
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    // With a compass the view follows the phone only. A swipe must not move the sky.
+    if (sensorRef.current.mode === "sensor") return;
     dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -737,20 +739,15 @@ export default function ArCanvas({
     const { hfov: currentHfov, vfov: currentVfov } = latestRef.current;
     const { width, height } = sizeRef.current;
     const sensor = sensorRef.current;
+    if (sensor.mode === "sensor") return;
 
-    // "Grab the sky": the view follows the finger.
-    const deltaHeading = -dx * (currentHfov / Math.max(1, width));
-    const deltaPitch = dy * (currentVfov / Math.max(1, height));
-
-    if (sensor.mode === "sensor") {
-      sensor.panHeading = wrap180(sensor.panHeading + deltaHeading);
-      sensor.panPitch = clamp(sensor.panPitch + deltaPitch, -85, 85);
-    } else {
-      initManualView();
-      sensor.manualHeading = wrap360(sensor.manualHeading + deltaHeading);
-      sensor.manualPitch = clamp(sensor.manualPitch + deltaPitch, -85, 85);
-      if (sensor.mode === "pending") reportMode("drag");
-    }
+    // No compass: the swipe pans and tilts the manual view. Markers are projected
+    // from their calculated azimuth and altitude for that view; they are never dragged.
+    initManualView();
+    const next = manualViewAfterSwipe(sensor.manualHeading, sensor.manualPitch, dx, dy, currentHfov, currentVfov, width, height);
+    sensor.manualHeading = next.heading;
+    sensor.manualPitch = next.pitch;
+    if (sensor.mode === "pending") reportMode("drag");
   };
 
   const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -782,13 +779,12 @@ export default function ArCanvas({
       if (!applied.initialised || applied.seq !== request.seq) {
         applied.initialised = true;
         applied.seq = request.seq;
-        const target = request.body === "sun" ? props.sun : props.moon;
-        // Look at the body when it is near the horizon or higher; otherwise rest on the horizon.
-        const lookPitch = target.altitude > -5 ? clamp(target.altitude - 3, 0, 70) : 8;
-        if (sensor.mode === "sensor" && sensor.hasTarget) {
-          sensor.panHeading = wrap180(target.azimuth - sensor.heading - props.declination - props.calibration);
-          sensor.panPitch = clamp(lookPitch - sensor.pitch, -85, 85);
-        } else {
+        // With a compass the view stays on the real phone heading and tilt.
+        // Picking a body never offsets the sky.
+        if (!(sensor.mode === "sensor" && sensor.hasTarget)) {
+          const target = request.body === "sun" ? props.sun : props.moon;
+          // Look at the body when it is near the horizon or higher; otherwise rest on the horizon.
+          const lookPitch = target.altitude > -5 ? clamp(target.altitude - 3, 0, 70) : 8;
           sensor.manualHeading = target.azimuth;
           sensor.manualPitch = lookPitch;
           sensor.manualInit = true;
@@ -796,7 +792,7 @@ export default function ArCanvas({
       }
     }
 
-    let baseHeading: number;
+    let viewHeading: number;
     let basePitch: number;
 
     if (sensor.mode === "sensor" && sensor.hasTarget) {
@@ -808,23 +804,22 @@ export default function ArCanvas({
       const alpha = timeBasedAlpha(dt, SENSOR_SMOOTHING_MS);
       sensor.heading = lowPassAngle(sensor.heading, sensor.targetHeading, alpha);
       sensor.pitch = lowPass(sensor.pitch, sensor.targetPitch, alpha);
-      baseHeading = wrap360(sensor.heading + sensor.panHeading);
-      basePitch = clamp(sensor.pitch + sensor.panPitch, -88, 88);
+      // Heading is relative to magnetic north: add declination for true north,
+      // then the fine calibration. No swipe or pick offset is ever added.
+      viewHeading = sensorViewHeading(sensor.heading, props.declination, props.calibration);
+      basePitch = clamp(sensor.pitch, -88, 88);
     } else {
-      baseHeading = sensor.manualHeading;
+      // No compass: the manual view is relative to true north; add fine calibration.
+      viewHeading = wrap360(sensor.manualHeading + props.calibration);
       basePitch = sensor.manualPitch;
     }
 
-    // baseHeading is relative to true north in drag mode, and relative to
-    // magnetic north in sensor mode. Add the declination in sensor mode so the
-    // sky is drawn against true north, then add the fine calibration offset.
-    const trueHeading = sensor.mode === "sensor" && sensor.hasTarget ? wrap360(baseHeading + props.declination) : wrap360(baseHeading);
     // Put the optical centre in the middle of the sky area that is not covered
     // by the top strip or the dock, so the horizon is visible when pitch is 0.
     const skyTop = props.insets.top;
     const skyBottom = Math.max(skyTop + 80, height - props.insets.bottom);
     const view: CameraView = {
-      heading: wrap360(trueHeading + props.calibration),
+      heading: viewHeading,
       pitch: basePitch,
       hfov: props.hfov,
       vfov: props.vfov,
@@ -875,21 +870,21 @@ export default function ArCanvas({
     const moonIllum = Math.round(props.moon.illumination * 100);
     const moonText = `MOON ${moonIllum}% · ${Math.round(wrap360(props.moon.azimuth))}° ${cardinal16(props.moon.azimuth)} · ${formatSignedDegrees(props.moon.altitude)} · calculated`;
 
-    // Sun marker.
+    // Sun marker: only inside the safe view, at the exact projected point (no nudge).
     const sunPoint = sunMarker.point;
-    if (sunPoint.inFront && sunPoint.x > -16 && sunPoint.x < width + 16 && sunPoint.y > -16 && sunPoint.y < height + 16) {
-      const x = clamp(sunPoint.x, 26, Math.max(26, width - 26));
-      const y = clamp(sunPoint.y, 28, Math.max(28, height - 28));
+    if (!sunMarker.arrow && sunPoint.inFront) {
+      const x = sunPoint.x;
+      const y = sunPoint.y;
       drawSunIcon(ctx, x, y, pal);
       const tagY = y + 46 > height - 14 ? y - 44 : y + 46;
       drawTag(ctx, sunText, x, tagY, pal.sunRgb, pal, { width, minY: 16, maxY: Math.max(16, height - 14) });
     }
 
-    // Moon marker with its real phase shape.
+    // Moon marker with its real phase shape, at the exact projected point.
     const moonPoint = moonMarker.point;
-    if (moonPoint.inFront && moonPoint.x > -16 && moonPoint.x < width + 16 && moonPoint.y > -16 && moonPoint.y < height + 16) {
-      const x = clamp(moonPoint.x, 26, Math.max(26, width - 26));
-      const y = clamp(moonPoint.y, 28, Math.max(28, height - 28));
+    if (!moonMarker.arrow && moonPoint.inFront) {
+      const x = moonPoint.x;
+      const y = moonPoint.y;
       drawMoonIcon(ctx, x, y, 12.5, props.moon, pal);
       const tagY = y + 46 > height - 14 ? y - 44 : y + 46;
       drawTag(ctx, moonText, x, tagY, pal.moonRgb, pal, { width, minY: 16, maxY: Math.max(16, height - 14) });
