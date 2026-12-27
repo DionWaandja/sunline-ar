@@ -55,7 +55,8 @@ export default function CameraHelp({ open, onClose, onOpenCompass }: Props) {
           <p>
             The compass and tilt sensors point the view. Compass heading plus the magnetic declination gives true north. The fine
             correction slider adds a small offset on top of true north if the overlay sits to one side of the real Sun or Moon.
-            Without a compass, drag the sky to pan and tilt.
+            With a compass, only the phone movement turns or tilts the view: a swipe never moves the Sun or Moon. Without a
+            compass, drag the sky to pan and tilt.
           </p>
         </section>
 
