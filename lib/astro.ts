@@ -564,6 +564,37 @@ export function verticalFovFor(hfov: number): number {
   return hfov * VERTICAL_FOV_RATIO;
 }
 
+/**
+ * View heading for the live compass: magnetic heading + declination + fine
+ * correction. There is no pan or swipe offset, so the view always follows the
+ * real device heading and the Sun and Moon stay at their calculated positions.
+ */
+export function sensorViewHeading(magneticHeading: number, declination: number, calibration: number): number {
+  return wrap360(magneticHeading + declination + calibration);
+}
+
+/**
+ * View after a swipe in manual (no-compass) mode. Only the view heading and
+ * pitch change; a body's stored azimuth and altitude are never inputs or outputs.
+ */
+export function manualViewAfterSwipe(
+  heading: number,
+  pitch: number,
+  dxPixels: number,
+  dyPixels: number,
+  hfov: number,
+  vfov: number,
+  width: number,
+  height: number,
+): TiltReading {
+  const deltaHeading = -dxPixels * (hfov / Math.max(1, width));
+  const deltaPitch = dyPixels * (vfov / Math.max(1, height));
+  return {
+    heading: wrap360(heading + deltaHeading),
+    pitch: clamp(pitch + deltaPitch, -85, 85),
+  };
+}
+
 /** Unit direction vector in the local horizon frame: East, North, Up. */
 export function directionVector(azimuthDeg: number, altitudeDeg: number): { e: number; n: number; u: number } {
   const az = azimuthDeg * RAD;
