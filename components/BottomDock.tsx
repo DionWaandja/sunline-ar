@@ -578,7 +578,7 @@ export default function BottomDock({
                   aria-label="Horizontal field of view in degrees"
                   aria-valuetext={`${Math.round(hfov)} degrees horizontal, ${Math.round(vfov)} degrees vertical`}
                 />
-                <p className="panel-hint">Match the overlay to your lens. 1× = 60° × 45°. Drag the sky to pan and tilt.</p>
+                <p className="panel-hint">Match the overlay to your lens. 1× = 60° × 45°. Without a compass, drag the sky to pan and tilt.</p>
               </div>
             ) : null}
 
