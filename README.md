@@ -85,9 +85,10 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
     so they are the same on every screen. The Solar System selection and view, the Observatory
     view and the Camera view are kept when you come back.
   - **Picked body**: tap the Sun or Moon card on Home, the Sun or Moon row in the Observatory, a
-    body in the Solar System, or the Sun/Moon tile in the Camera dock. The Camera turns its
-    calculated view to the Sun or Moon when one of those was picked; the Solar System selects the
-    picked body. Camera picks are of calculated positions only, never a detection in the picture.
+    body in the Solar System, or the Sun/Moon tile in the Camera dock. Without a compass, the
+    Camera turns its manual view to the Sun or Moon when one of those was picked; with a compass the
+    view stays on the real phone heading. The Solar System selects the picked body. Camera picks
+    are of calculated positions only, never a detection in the picture.
 - **Accuracy test suite and tolerance report (Stage 8)** — the one central engine is now measured
   against independent published references, and every check states its tolerance.
   - **References** — USNO Astronomical Applications API (almanac declination, GHA, altitude,
@@ -231,9 +232,16 @@ Live: https://sunline-ar.vercel.app · Verification page: https://sunline-ar.ver
   registered by the app shell, so the Home screen alone is enough to fill the cache. Map tiles
   viewed on the 3D globe are kept in a second cache (`sunline-tiles-v1`, up to 400 tiles) that
   survives app updates.
-- **Desktop testing** — with no orientation sensors, drag the sky to pan and tilt. A mouse or touch
-  drag also nudges the view when a compass is active. In the Observatory a mouse drag turns the
-  Earth, the wheel zooms and a double click focuses on a place.
+- **Fixed calculated markers** — the Sun and Moon markers in the Camera view are never draggable.
+  With a compass active, only the phone heading and tilt move the view; a swipe does not move the
+  sky or nudge the markers. Without a compass, a drag pans and tilts the manual view only. The
+  markers are always drawn at the exact projected point for their calculated azimuth and altitude,
+  or replaced by an edge arrow when off screen. On the 3D Globe and the drawn fallback, dragging
+  turns the Earth under the markers; the Sun and Moon stay at the calculated subsolar and sublunar
+  points. In the Observatory and Solar System, dragging only moves the camera, never a body.
+- **Desktop testing** — with no orientation sensors, drag the sky to pan and tilt. With a compass
+  active, a drag does not move the sky. In the Observatory a mouse drag turns the Earth, the wheel
+  zooms and a double click focuses on a place.
 - **Earth textures** — the Observatory downloads its three textures (day map, night lights, clouds)
   from the NASA Visible Earth imagery distributed with the three.js examples (public domain) into
   `public/textures/` at build time (`scripts/fetch-textures.mjs`, run by `prebuild`). Nothing is
