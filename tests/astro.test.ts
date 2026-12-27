@@ -26,6 +26,7 @@ import {
   formatEventTime,
   getDeclination,
   getMoonDetails,
+  getMoonInfo,
   getMoonPosition,
   getNextMoonEvents,
   getNextSunEvents,
@@ -36,6 +37,8 @@ import {
   getSunPosition,
   instantFromLocalDay,
   magneticToTrueHeading,
+  manualViewAfterSwipe,
+  sensorViewHeading,
   orientationToView,
   projectToScreen,
   sampleDayTrajectory,
@@ -112,6 +115,75 @@ test("a view that faces North never shows the Sun from the South (180°)", () =>
   // East of North (30°) shows to the RIGHT of centre; West of North (330°) to the left.
   assert.ok(projectToScreen(30, 30, northView).x > 195);
   assert.ok(projectToScreen(330, 30, northView).x < 195);
+});
+
+test("a change of view, heading, pitch or swipe never changes stored Sun or Moon azimuth or altitude", () => {
+  const date = new Date("2026-06-21T12:00:00Z");
+  const sun = getSunPosition(date, LONDON);
+  const moon = getMoonInfo(date, LONDON);
+  const sunStored = { azimuth: sun.azimuth, altitude: sun.altitude };
+  const moonStored = { azimuth: moon.azimuth, altitude: moon.altitude };
+
+  const fixedView: CameraView = { heading: 0, pitch: 0, hfov: 60, vfov: 45, width: 390, height: 844 };
+  const baselineSun = getScreenMarker(sun.azimuth, sun.altitude, fixedView);
+  const baselineMoon = getScreenMarker(moon.azimuth, moon.altitude, fixedView);
+
+  // Same instant and place: sweep the view through many headings, pitches and fields of view.
+  for (const heading of [0, 45, 90, 180, 270, 359]) {
+    for (const pitch of [-45, 0, 30, 88]) {
+      for (const hfov of [35, 60, 90]) {
+        const view: CameraView = { heading, pitch, hfov, vfov: hfov * 0.75, width: 390, height: 844, centerY: 380 };
+        const sunMarker = getScreenMarker(sun.azimuth, sun.altitude, view);
+        const moonMarker = getScreenMarker(moon.azimuth, moon.altitude, view);
+        // Screen marker positions come only from the stored position and the view.
+        assert.deepEqual(sunMarker.point, projectToScreen(sun.azimuth, sun.altitude, view));
+        assert.deepEqual(moonMarker.point, projectToScreen(moon.azimuth, moon.altitude, view));
+        assert.ok(Number.isFinite(sunMarker.point.x) && Number.isFinite(sunMarker.point.y));
+        assert.ok(Number.isFinite(moonMarker.point.x) && Number.isFinite(moonMarker.point.y));
+        assert.deepEqual({ azimuth: sun.azimuth, altitude: sun.altitude }, sunStored);
+        assert.deepEqual({ azimuth: moon.azimuth, altitude: moon.altitude }, moonStored);
+      }
+    }
+  }
+
+  // A swipe in manual mode changes only the view heading and pitch.
+  let heading = 123;
+  let pitch = 12;
+  for (const [dx, dy] of [[80, 0], [-200, 90], [0, -400], [25, 25]]) {
+    const next = manualViewAfterSwipe(heading, pitch, dx, dy, 60, 45, 390, 844);
+    heading = next.heading;
+    pitch = next.pitch;
+    assert.ok(heading >= 0 && heading < 360);
+    assert.ok(pitch >= -85 && pitch <= 85);
+    assert.deepEqual({ azimuth: sun.azimuth, altitude: sun.altitude }, sunStored);
+    assert.deepEqual({ azimuth: moon.azimuth, altitude: moon.altitude }, moonStored);
+  }
+  // Swipes leave the bodies untouched, so the same view gives the same markers.
+  assert.deepEqual(getScreenMarker(sun.azimuth, sun.altitude, fixedView), baselineSun);
+  assert.deepEqual(getScreenMarker(moon.azimuth, moon.altitude, fixedView), baselineMoon);
+
+  // Live compass heading has no swipe offset: it depends only on magnetic heading,
+  // declination and calibration, so turning the phone moves the view and never the bodies.
+  assert.equal(sensorViewHeading(350, 2.5, 0), 352.5);
+  assert.equal(sensorViewHeading(350, 2.5, 1.5), 354);
+  assert.equal(sensorViewHeading(10, -3, 0), 7);
+});
+
+test("a marker inside the view sits at the exact projected point, with no edge clamp", () => {
+  const date = new Date("2026-06-21T12:00:00Z");
+  const sun = getSunPosition(date, LONDON);
+  const insets = { top: 52, right: 0, bottom: 230, left: 0 };
+  const view: CameraView = { heading: sun.azimuth, pitch: sun.altitude, hfov: 60, vfov: 45, width: 390, height: 844, centerY: 400 };
+  const marker = getScreenMarker(sun.azimuth, sun.altitude, view, insets, 30);
+  assert.equal(marker.arrow, null);
+  assertNear(marker.point.x, 195, 1e-9, "Sun at its own azimuth sits at the viewport centre, x");
+  assertNear(marker.point.y, 400, 1e-9, "Sun at its own altitude sits at the viewport centre, y");
+
+  // Off the safe rectangle the Sun gets an edge arrow; its true projection is unchanged.
+  const away: CameraView = { ...view, heading: sun.azimuth + 120, pitch: sun.altitude };
+  const off = getScreenMarker(sun.azimuth, sun.altitude, away, insets, 30);
+  assert.notEqual(off.arrow, null);
+  assert.deepEqual(off.point, projectToScreen(sun.azimuth, sun.altitude, away));
 });
 
 /* ------------------------------------------------------------------ */
