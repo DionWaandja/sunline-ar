@@ -10,7 +10,7 @@
     "start": "next start",
     "textures": "node scripts/fetch-textures.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "TZ=UTC node --test tests/astro.test.ts tests/geomag.test.ts tests/observatory.test.ts tests/compass.test.ts tests/solar.test.ts tests/globe.test.ts tests/accuracy.test.ts",
+    "test": "TZ=UTC node --test tests/astro.test.ts tests/geomag.test.ts tests/observatory.test.ts tests/compass.test.ts tests/solar.test.ts tests/globe.test.ts tests/accuracy.test.ts tests/security.test.ts",
     "accuracy": "TZ=UTC node scripts/accuracy-summary.mjs"
   },
   "dependencies": {
